@@ -1,0 +1,18 @@
+{
+  "name": "attendly",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev:backend": "pnpm --filter @attendly/backend dev",
+    "dev:frontend": "pnpm --filter frontend dev",
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:e2e": "pnpm --filter frontend test:e2e",
+    "db:migrate": "pnpm --filter @attendly/backend db:migrate",
+    "db:seed": "pnpm --filter @attendly/backend db:seed",
+    "db:generate": "pnpm --filter @attendly/backend db:generate"
+  },
+  "devDependencies": { "prettier": "^3.6.2" }
+}
