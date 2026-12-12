@@ -1,0 +1,102 @@
+@baseUrl = http://localhost:8000/api/v1/auth
+@email = admin@example.edu
+@password = StrongPass1234
+@newPassword = StrongPass5678
+
+@accessToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjbXhraG85YTQwMDAwYmptb3Bxb3hxcHkwIiwicm9sZSI6IkFETUlOIiwic2lkIjoiY214a2hzNmpmMDAwNWJqaDh1bmZnZmp0biIsImlhdCI6MTc5NzA4NDYxOSwiZXhwIjoxNzk3MDg1MjE5fQ.Hkb1_arUHR1HGFGwE-aFjfahzhPxw0oQ9h20DWfSFmM
+### Login
+# Run the bootstrap command first and set @email/@password to those credentials.
+# @name login
+POST {{baseUrl}}/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+
+
+### Current user and role permissions
+GET {{baseUrl}}/me
+Authorization: Bearer {{accessToken}}
+
+### Refresh access token (rotates the refresh cookie)
+# REST Client keeps the httpOnly refresh cookie from the login response.
+# @name refresh
+POST {{baseUrl}}/refresh
+
+> {%
+  client.global.set("accessToken", response.body.data.accessToken);
+%}
+
+### Change password
+POST {{baseUrl}}/change-password
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "currentPassword": "{{newPassword}}",
+  "newPassword": "{{password}}"
+}
+
+### Login with the new password
+# @name loginWithNewPassword
+POST {{baseUrl}}/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{newPassword}}"
+}
+
+> {%
+  client.global.set("accessToken", response.body.data.accessToken);
+%}
+
+### Request password reset
+# Check Mailpit at http://localhost:8025 for the reset email.
+POST {{baseUrl}}/forgot-password
+Content-Type: application/json
+
+{
+  "email": "{{email}}"
+}
+
+### Reset password
+# Copy the token query parameter from the Mailpit reset link.
+POST {{baseUrl}}/reset-password
+Content-Type: application/json
+
+{
+  "token": "PASTE_RESET_TOKEN_HERE",
+  "password": "ResetPassword123"
+}
+
+### Logout current session
+POST {{baseUrl}}/logout
+
+### Login before testing logout-all
+# @name loginBeforeLogoutAll
+POST {{baseUrl}}/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{newPassword}}"
+}
+
+> {% client.global.set("accessToken", response.body.data.accessToken); %}
+
+### Logout all sessions
+POST {{baseUrl}}/logout-all
+Authorization: Bearer {{accessToken}}
+
+### Verify invalid credentials return a generic failure
+POST {{baseUrl}}/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "WrongPassword123"
+}

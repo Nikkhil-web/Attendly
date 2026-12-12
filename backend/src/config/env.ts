@@ -9,6 +9,31 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1).default('postgresql://attendly:attendly@localhost:5432/attendly?schema=public'),
   TEST_DATABASE_URL: z.string().min(1).default('postgresql://attendly_test:attendly_test@localhost:5433/attendly_test?schema=public'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  ACCESS_TOKEN_SECRET: z.string().min(32).default('development-only-change-this-secret-32chars'),
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
+  AUTH_COOKIE_NAME: z.string().default('attendly_refresh'),
+  AUTH_COOKIE_SECURE: z.enum(['true', 'false']).default('false'),
+  AUTH_COOKIE_SAME_SITE: z.enum(['strict', 'lax', 'none']).default('lax'),
+  PASSWORD_RESET_URL: z.string().url().default('http://localhost:5173/reset-password'),
+  SMTP_HOST: z.string().default('127.0.0.1'),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
+  SMTP_SECURE: z.enum(['true', 'false']).default('false'),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASSWORD: z.string().optional(),
+  MAIL_FROM: z.string().email().default('no-reply@attendly.local'),
+  BOOTSTRAP_ADMIN_EMAIL: z.string().email().optional(),
+  BOOTSTRAP_ADMIN_PASSWORD: z.string().min(12).optional(),
+}).superRefine((value, context) => {
+  if (value.NODE_ENV === 'production' && value.ACCESS_TOKEN_SECRET === 'development-only-change-this-secret-32chars') {
+    context.addIssue({ code: 'custom', path: ['ACCESS_TOKEN_SECRET'], message: 'Must be configured in production' });
+  }
+  if (value.NODE_ENV === 'production' && value.AUTH_COOKIE_SECURE !== 'true') {
+    context.addIssue({ code: 'custom', path: ['AUTH_COOKIE_SECURE'], message: 'Must be true in production' });
+  }
+  if (value.NODE_ENV === 'production' && value.SMTP_HOST === '127.0.0.1') {
+    context.addIssue({ code: 'custom', path: ['SMTP_HOST'], message: 'Must be configured in production' });
+  }
 });
 
 const result = envSchema.safeParse(process.env);

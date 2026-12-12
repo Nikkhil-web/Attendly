@@ -7,4 +7,121 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// Phase 1 deliberately defines no product or identity models. Add domain models with their owning phases.
+enum UserRole {
+  ADMIN
+  TEACHER
+  STUDENT
+  PARENT
+}
+
+enum AccountStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum AuthAuditAction {
+  LOGIN_SUCCESS
+  LOGIN_FAILURE
+  ACCOUNT_LOCKED
+  PASSWORD_RESET_REQUESTED
+  PASSWORD_RESET_COMPLETED
+  PASSWORD_CHANGED
+}
+
+model User {
+  id                String           @id @default(cuid())
+  email             String
+  // Normalize with trim + lowercase on every write; unique index provides case-insensitive identity.
+  emailNormalized   String           @unique
+  passwordHash      String
+  role              UserRole
+  status            AccountStatus    @default(INVITED)
+  emailVerifiedAt   DateTime?
+  lastLoginAt       DateTime?
+  failedLoginCount  Int              @default(0)
+  lockedUntil       DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  refreshSessions   RefreshSession[]
+  passwordResetTokens PasswordResetToken[]
+
+  @@index([status, role])
+}
+
+model Permission {
+  key         String           @id
+  description String
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  role         UserRole
+  permissionKey String
+  permission   Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+
+  @@id([role, permissionKey])
+  @@index([permissionKey])
+}
+
+model RefreshSession {
+  id             String    @id @default(cuid())
+  familyId       String
+  userId          String
+  tokenHash       String    @unique
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  revokeReason    String?
+  userAgent       String?
+  ipAddress       String?
+  createdAt       DateTime  @default(now())
+  lastUsedAt      DateTime?
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id          String    @id @default(cuid())
+  userId      String
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, usedAt])
+  @@index([expiresAt])
+}
+
+model LoginAttempt {
+  id          String   @id @default(cuid())
+  // Store normalized identifier even for unknown accounts; never store a password.
+  emailNormalized String
+  succeeded   Boolean
+  occurredAt  DateTime @default(now())
+  ipAddress   String?
+  userAgent   String?
+  failureCode String?
+
+  @@index([emailNormalized, occurredAt])
+  @@index([ipAddress, occurredAt])
+}
+
+model AuthAuditEvent {
+  id              String          @id @default(cuid())
+  action          AuthAuditAction
+  userId          String?
+  emailNormalized String?
+  occurredAt      DateTime        @default(now())
+  ipAddress       String?
+  userAgent       String?
+  details         Json?
+
+  @@index([userId, occurredAt])
+  @@index([action, occurredAt])
+  @@index([emailNormalized, occurredAt])
+}

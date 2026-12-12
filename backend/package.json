@@ -15,17 +15,20 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
+    "db:bootstrap-admin": "tsx prisma/bootstrap-admin.ts",
     "db:generate": "prisma generate",
     "db:test:reset": "node scripts/reset-test-db.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.19.0",
+    "argon2": "^0.44.0",
     "compression": "^1.8.1",
     "cors": "^2.8.5",
     "dotenv": "^16.6.1",
     "express": "^5.3.0",
     "express-rate-limit": "^8.2.1",
     "helmet": "^8.1.0",
+    "nodemailer": "^7.0.10",
     "pino": "^9.14.0",
     "pino-http": "^10.5.0",
     "zod": "^4.1.13"
@@ -35,6 +38,7 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.3",
     "@types/node": "^24.10.1",
+    "@types/nodemailer": "^8.0.2",
     "eslint": "^9.39.1",
     "eslint-config-prettier": "^10.1.8",
     "prettier": "^3.6.2",
