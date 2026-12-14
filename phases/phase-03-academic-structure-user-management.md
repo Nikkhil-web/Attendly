@@ -23,42 +23,42 @@
 
 ### A. Data model
 
-- [ ] Define `Institution` (or confirm single-institution config).
-- [ ] Define `Department`, `AcademicYear`, `Term`, and `Holiday`.
-- [ ] Store the institution timezone as `Asia/Kolkata` (IST) and the working week as Mon–Fri; holidays remain configurable.
-- [ ] Define `Class`, `Section`, `Subject`, and `ClassSubject` (subject offered per class/section).
-- [ ] Define `TeacherProfile` and `TeacherAssignment` (teacher → class/section/subject).
-- [ ] Define `StudentProfile` (unique student ID, admin-provisioned unique email, personal info, guardian contacts, enrollment status).
-- [ ] Define `ParentProfile` and `ParentStudentLink` (relationship, primary contact flag); allow multiple guardians per student and multiple children per parent.
-- [ ] Define `Enrollment` (student → class/section/academic year, start/end, status).
-- [ ] Add uniqueness constraints (student ID, class+section+year, teacher assignment).
-- [ ] Seed a realistic demo institution for development.
+- [x] Define `Institution` (or confirm single-institution config).
+- [x] Define `Department`, `AcademicYear`, `Term`, and `Holiday`.
+- [x] Store the institution timezone as `Asia/Kolkata` (IST) and the working week as Mon–Fri; holidays remain configurable.
+- [x] Define `Class`, `Section`, `Subject`, and `ClassSubject` (subject offered per class/section).
+- [x] Define `TeacherProfile` and `TeacherAssignment` (teacher → class/section/subject).
+- [x] Define `StudentProfile` (unique student ID, admin-provisioned unique email, personal info, guardian contacts, enrollment status).
+- [x] Define `ParentProfile` and `ParentStudentLink` (relationship, primary contact flag); allow multiple guardians per student and multiple children per parent.
+- [x] Define `Enrollment` (student → class/section/academic year, start/end, status).
+- [x] Add uniqueness constraints (student ID, class+section+year, teacher assignment).
+- [x] Seed a realistic demo institution for development.
 
 ### B. Admin APIs
 
-- [ ] CRUD for departments, academic years/terms, classes, sections, and subjects.
-- [ ] CRUD for class-subject offerings and teacher assignments.
-- [ ] Create/update/deactivate teacher accounts (with optional invite flow).
-- [ ] Create/update/deactivate parent accounts and link/unlink students.
-- [ ] Register students with generated unique IDs, personal information, and an admin-created unique email.
-- [ ] Define the student email convention (domain/format) and create the mailbox or alias during registration.
-- [ ] Assign/reassign students to classes and sections with enrollment history.
-- [ ] Enforce unique emails on student, teacher, and parent creation.
-- [ ] Add search, filter, sort, and pagination to all list endpoints.
-- [ ] Enforce admin-only authorization and audit every create/update/deactivate.
-- [ ] Prevent destructive deletes when dependent records exist; prefer deactivation.
+- [x] CRUD for departments, academic years/terms, classes, sections, and subjects.
+- [x] CRUD for class-subject offerings and teacher assignments.
+- [x] Create/update/deactivate teacher accounts (with optional invite flow).
+- [x] Create/update/deactivate parent accounts and link/unlink students.
+- [x] Register students with generated unique IDs, personal information, and an admin-created unique email.
+- [ ] Provision a deliverable student mailbox or alias during registration (provider configuration is not available yet; generated `.local` login aliases are not deliverable).
+- [x] Assign/reassign students to classes and sections with enrollment history.
+- [x] Enforce unique emails on student, teacher, and parent creation.
+- [x] Add search, filter, sort, and pagination to all list endpoints.
+- [x] Enforce admin-only authorization and audit every create/update/deactivate.
+- [x] Prevent destructive deletes when dependent records exist; prefer deactivation.
 
 ### C. Admin frontend
 
-- [ ] Build an admin layout with navigation for users, academics, and attendance.
-- [ ] Build a paginated data-table component with filters and bulk actions.
-- [ ] Build teacher management: list, create, edit, deactivate.
-- [ ] Build student registration wizard: personal info → guardian → class/section → review.
-- [ ] Build student list with profile drawer and enrollment history.
-- [ ] Build parent management with child linking.
-- [ ] Build class/section/subject management screens.
-- [ ] Build teacher assignment screen with conflict detection.
-- [ ] Add confirmation dialogs and clear success/error feedback.
+- [x] Build an admin layout with navigation for users, academics, and attendance.
+- [x] Build a paginated data-table component with filters and bulk actions.
+- [x] Build teacher management: list, create, edit, deactivate.
+- [x] Build student registration wizard: personal info → guardian → class/section → review.
+- [x] Build student list with profile drawer and enrollment history.
+- [x] Build parent management with child linking.
+- [x] Build class/section/subject management screens.
+- [x] Build teacher assignment screen with conflict detection.
+- [x] Add confirmation dialogs and clear success/error feedback.
 - [ ] Show enrollment/face-enrollment status badges, with face enrollment deferred to Phase 4.
 
 ### D. Validation and integrity
@@ -98,7 +98,16 @@
 
 ## Risks / decisions
 
-- Student ID format (e.g. `STU-2026-0001`) must be finalized before registration data exists.
+- Sections belong to an academic year; section names are unique within a class and year. Student enrollment is unique per student and academic year, preserving enrollment history across years.
+- A `ClassSubject` may be class-wide (`sectionId` null) or section-specific. Teacher assignments point to an offering and repeat class/section/subject identifiers for scoped queries; API validation must ensure they match the offering.
+- Institution working days use ISO weekday numbers: Monday=1 through Sunday=7; the default `[1, 2, 3, 4, 5]` means Mon-Fri.
+- Student IDs are generated as `STU-<start year>-<8 uppercase hexadecimal characters>`; admins may supply an ID explicitly, which remains unique.
+- Students may use an admin-supplied email or the generated login alias `student.<student-id>@attendly.local`. The alias is not a mailbox. User accounts remain invited with a random, unrevealed credential; password setup uses the existing reset flow. Real mailbox delivery requires a configured provider.
+
+
+
+- Student IDs use `STU-<start year>-<8 uppercase hexadecimal characters>` by default; administrators may provide a different unique ID.
 - Parent accounts are always admin-created in v1; self-registration is out of scope.
 - All students need a unique email because email is the login identifier. The admin creates/provisions it during registration; ensure the address can receive password resets and notifications or is backed by a working alias.
 - Whether students can belong to multiple sections/subjects (electives) — affects enrollment modeling.
+

@@ -6,7 +6,7 @@ const envSchema = z.object({
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8000),
   FRONTEND_ORIGIN: z.string().default('http://localhost:5173'),
-  DATABASE_URL: z.string().min(1).default('postgresql://attendly:attendly@localhost:5432/attendly?schema=public'),
+  DATABASE_URL: z.string().min(1).default('postgresql://attendly:attendly@127.0.0.1:5434/attendly?schema=public'),
   TEST_DATABASE_URL: z.string().min(1).default('postgresql://attendly_test:attendly_test@localhost:5433/attendly_test?schema=public'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   ACCESS_TOKEN_SECRET: z.string().min(32).default('development-only-change-this-secret-32chars'),
@@ -30,6 +30,9 @@ const envSchema = z.object({
   }
   if (value.NODE_ENV === 'production' && value.AUTH_COOKIE_SECURE !== 'true') {
     context.addIssue({ code: 'custom', path: ['AUTH_COOKIE_SECURE'], message: 'Must be true in production' });
+  }
+  if (value.AUTH_COOKIE_SAME_SITE === 'none' && value.AUTH_COOKIE_SECURE !== 'true') {
+    context.addIssue({ code: 'custom', path: ['AUTH_COOKIE_SAME_SITE'], message: 'SameSite=None requires AUTH_COOKIE_SECURE=true' });
   }
   if (value.NODE_ENV === 'production' && value.SMTP_HOST === '127.0.0.1') {
     context.addIssue({ code: 'custom', path: ['SMTP_HOST'], message: 'Must be configured in production' });

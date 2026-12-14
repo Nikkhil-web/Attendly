@@ -1,0 +1,42 @@
+@baseUrl = http://localhost:8000/api/v1/auth
+@email = admin@example.edu
+@password = StrongPass1234
+
+### Login to create a valid access token and refresh cookie
+# Use credentials for an active, verified account.
+# @name login
+POST {{baseUrl}}/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+
+### Protected endpoint succeeds with a valid bearer token
+GET {{baseUrl}}/me
+Authorization: Bearer {{taskCAccessToken}}
+
+### Protected endpoint denies a request without a bearer token
+GET {{baseUrl}}/me
+
+### Protected endpoint denies a malformed/invalid bearer token
+GET {{baseUrl}}/me
+Authorization: Bearer not-a-valid-token
+
+### Logout all sessions using the authenticated context
+POST {{baseUrl}}/logout-all
+Authorization: Bearer {{taskCAccessToken}}
+
+### The old access token is rejected after logout-all revokes its session
+GET {{baseUrl}}/me
+Authorization: Bearer {{taskCAccessToken}}
+
+### Refresh is also rejected after logout-all
+# The logout-all response clears the refresh cookie in REST Client's cookie jar.
+POST {{baseUrl}}/refresh
+
+# Role-denial and owner-scope cases are covered in backend/src/middleware/auth.test.ts.
+# There are no teacher/class or parent/child feature routes yet for REST Client to call;
+# those routes will supply their Phase 3 ownership lookup callbacks when the models exist.

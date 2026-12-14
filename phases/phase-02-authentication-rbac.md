@@ -68,30 +68,51 @@
 
 ### C. Authorization
 
-- [ ] Add `authenticate` middleware that validates access tokens and loads a safe user context.
-- [ ] Add `authorize(...roles)` and `requirePermission(...)` middleware.
-- [ ] Add ownership/scope helpers for teacher-class and parent-child checks.
-- [ ] Ensure all error responses avoid leaking whether an account exists.
-- [ ] Add tests proving cross-role and cross-owner access is denied.
+- [x] Add `authenticate` middleware that validates access tokens and loads a safe user context.
+- [x] Add `authorize(...roles)` and `requirePermission(...)` middleware.
+- [x] Add ownership/scope helpers for teacher-class and parent-child checks.
+- [x] Ensure all error responses avoid leaking whether an account exists.
+- [x] Add tests proving cross-role and cross-owner access is denied.
+
+#### Task C decisions
+
+- The bearer token's user and session IDs are verified against the database on every protected request. The account must remain active and verified, and the refresh session must still be active; logging out or rotating the session invalidates its access token immediately.
+- Middleware attaches only user ID, email, role, status, session ID, and permission keys. It never places password hashes or token material in the request context.
+- Teacher-class and parent-child middleware take an ownership lookup callback. The academic assignment and guardian-link tables arrive in Phase 3, so feature routes provide those queries when those models exist. Admin bypasses these ownership callbacks; role and permission checks remain explicit.
+- Malformed JSON bodies return a generic `400 INVALID_JSON` response instead of an internal server error.
 
 ### D. Frontend authentication
 
-- [ ] Build auth context/provider with bootstrap, login, logout, and refresh handling.
-- [ ] Build a responsive login page with validation and accessible error messaging.
-- [ ] Implement protected routes and role-based redirects after login.
-- [ ] Build placeholder dashboards for Admin, Teacher, Student, and Parent.
-- [ ] Add automatic access-token refresh and graceful session-expiry handling.
-- [ ] Add "forgot password" and "reset password" screens.
-- [ ] Add a change-password screen and account menu.
-- [ ] Ensure navigation hides links the role cannot access (defense in depth, not the only control).
+- [x] Build auth context/provider with bootstrap, login, logout, and refresh handling.
+- [x] Build a responsive login page with validation and accessible error messaging.
+- [x] Implement protected routes and role-based redirects after login.
+- [x] Build placeholder dashboards for Admin, Teacher, Student, and Parent.
+- [x] Add automatic access-token refresh and graceful session-expiry handling.
+- [x] Add "forgot password" and "reset password" screens.
+- [x] Add a change-password screen and account menu.
+- [x] Ensure navigation hides links the role cannot access (defense in depth, not the only control).
+
+#### Task D decisions
+
+- The access token stays in JavaScript memory; the browser stores only the `httpOnly` refresh cookie. On app startup the provider calls `/auth/refresh` and `/auth/me` to restore the user and permission list.
+- API requests include credentials and the in-memory bearer token. A 401 from a protected request triggers one shared refresh request and one retry; refresh failure clears the client session and protected routes return to sign-in.
+- Role dashboards and navigation are protected by the client role from `/auth/me`. These checks improve the user experience and do not replace server authorization.
+- Frontend password validation mirrors the backend's 12–128 character uppercase/lowercase/number rule. Forgot-password success copy remains generic to avoid account discovery.
 
 ### E. Security and QA
 
-- [ ] Verify cookie flags, CORS, CSRF strategy, and token storage.
-- [ ] Add tests: login success/failure, lockout, refresh rotation, reuse detection, logout, role denial.
-- [ ] Add frontend tests for auth guard and role redirects.
-- [ ] Add a Playwright login/logout smoke test.
-- [ ] Document auth flows and the permission matrix.
+- [x] Verify cookie flags, CORS, CSRF strategy, and token storage.
+- [x] Add tests: login success/failure, lockout, refresh rotation, reuse detection, logout, role denial.
+- [x] Add frontend tests for auth guard and role redirects.
+- [x] Add a Playwright login/logout smoke test.
+- [x] Document auth flows and the permission matrix.
+
+#### Task E decisions
+
+- Browser requests to cookie-authenticated login, refresh, logout, logout-all, and password-change routes reject a supplied `Origin` outside configured frontend origins. `SameSite=Lax` remains the default, and `SameSite=None` cannot be used without `Secure`.
+- Pino request/response serializers redact `Authorization`, `Cookie`, and `Set-Cookie` headers; request bodies are not logged.
+- Backend auth integration tests use only the explicit `attendly_test` database. `pnpm --filter @attendly/backend test` resets that database before running tests.
+- Playwright uses installed Microsoft Edge on Windows when available and its managed Chromium elsewhere. Browser auth responses are mocked so smoke tests do not require seeded accounts or a running backend.
 
 ---
 

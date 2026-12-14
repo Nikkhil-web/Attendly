@@ -5,8 +5,9 @@ if (url.protocol !== 'postgresql:' || url.pathname.slice(1) !== 'attendly_test' 
   throw new Error('Refusing reset: TEST_DATABASE_URL must point to an explicit PostgreSQL database named attendly_test.');
 }
 const command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
-const result = spawnSync(command, ['exec', 'prisma', 'migrate', 'reset', '--force', '--skip-seed'], {
+const result = spawnSync(command, ['exec', 'prisma', 'migrate', 'reset', '--force', '--skip-seed', '--skip-generate'], {
   cwd: new URL('../', import.meta.url), stdio: 'inherit',
+  shell: process.platform === 'win32',
   env: { ...process.env, DATABASE_URL: url.toString() },
 });
 if (result.error) throw result.error;

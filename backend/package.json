@@ -10,7 +10,7 @@
     "start": "node dist/server.js",
     "lint": "eslint src prisma/seed.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run",
+    "test": "node scripts/reset-test-db.mjs && vitest run",
     "test:watch": "vitest",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",

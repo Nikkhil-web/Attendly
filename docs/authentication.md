@@ -35,9 +35,15 @@ All paths are under `/api/v1/auth`:
 | `POST /reset-password` | Consumes a reset token, changes the password, and revokes sessions. |
 | `POST /change-password` | Changes the authenticated user's password and revokes refresh sessions. |
 
-Login has an IP rate limit of 10 requests per 15 minutes. Active accounts are temporarily locked after five consecutive failed passwords; the delay grows exponentially and caps at one hour. Password reset requests have a limit of five per hour. Login attempts and authentication audit events record IP and user agent, never passwords or raw tokens.
+Login has an IP rate limit of 10 requests per 15 minutes. Active accounts are temporarily locked after five consecutive failed passwords; the delay grows exponentially and caps at one hour. Password reset requests have a limit of five per hour. Login attempts and authentication audit events record IP and user agent, never passwords or raw tokens. HTTP request/response logging redacts `Authorization`, `Cookie`, and `Set-Cookie` headers.
 
-The refresh cookie is `HttpOnly`, scoped to `/api/v1/auth`, and configured with `SameSite` and `Secure` flags from environment settings. Access tokens are short-lived HS256 JWTs and clients should keep them in memory. Credentialed CORS is restricted to configured frontend origins. The `SameSite=Lax` cookie policy is the baseline CSRF mitigation for the current same-site web deployment; use `SameSite=None; Secure` only with a deliberate CSRF token/origin-check design if frontend and API become cross-site.
+The refresh cookie is `HttpOnly`, scoped to `/api/v1/auth`, and configured with `SameSite` and `Secure` flags from environment settings. `SameSite=None` requires `Secure`. Access tokens are short-lived HS256 JWTs and the frontend keeps them in memory. Credentialed CORS is restricted to configured frontend origins. Cookie-authenticated login, refresh, and logout requests also reject a supplied `Origin` outside the configured frontend origins. The same-site `SameSite=Lax` policy and origin check are the CSRF defenses; cross-site cookie deployments need a deliberate CSRF token/origin-check design before enabling `SameSite=None`.
+
+## Security checks and automated tests
+
+Backend integration tests cover generic login failures, successful login response fields, refresh cookie flags, login audit metadata, lockout, refresh rotation and reuse detection, logout invalidation, credentialed CORS, and untrusted-origin rejection. Middleware tests cover unauthenticated requests, cross-role denial, and teacher-class/parent-child scope denial. Frontend tests cover logged-out route guards, role redirects, and login with in-memory token storage. The Playwright smoke flow exercises login and logout against mocked auth responses.
+
+Run the backend tests from the repository root with `pnpm --filter @attendly/backend test`. This command resets only the explicit `attendly_test` database from `TEST_DATABASE_URL` (default port 5433), then runs Vitest. Start the test database first with `docker compose --profile test up -d postgres-test`. Frontend unit tests and the browser smoke test run with `pnpm --filter frontend test` and `pnpm --filter frontend test:e2e`.
 
 ## Initial role permission keys
 
@@ -48,4 +54,4 @@ The refresh cookie is `HttpOnly`, scoped to `/api/v1/auth`, and configured with 
 | Student | `profile.read.own`, `attendance.read.own`, `disputes.manage.own`, `content.read.enrolled` |
 | Parent | `attendance.read.linked_children`, `notifications.read.linked_children` |
 
-Permission keys describe operation categories. Route authorization and resource ownership checks are implemented in the authorization task; a permission key alone does not grant access to another user's or class's records.
+Permission keys describe operation categories. Protected routes use `authenticate`, then apply `authorize(...)`, `requirePermission(...)`, and the relevant ownership helper. Teacher-class and parent-child helpers require a route-supplied lookup callback; a permission key alone does not grant access to another user's or class's records.

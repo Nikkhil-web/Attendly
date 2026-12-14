@@ -28,26 +28,287 @@ enum AuthAuditAction {
   PASSWORD_RESET_REQUESTED
   PASSWORD_RESET_COMPLETED
   PASSWORD_CHANGED
+  ADMIN_MUTATION
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  COMPLETED
+  WITHDRAWN
+  TRANSFERRED
 }
 
 model User {
-  id                String           @id @default(cuid())
-  email             String
+  id                  String               @id @default(cuid())
+  email               String
   // Normalize with trim + lowercase on every write; unique index provides case-insensitive identity.
-  emailNormalized   String           @unique
-  passwordHash      String
-  role              UserRole
-  status            AccountStatus    @default(INVITED)
-  emailVerifiedAt   DateTime?
-  lastLoginAt       DateTime?
-  failedLoginCount  Int              @default(0)
-  lockedUntil       DateTime?
-  createdAt         DateTime         @default(now())
-  updatedAt         DateTime         @updatedAt
-  refreshSessions   RefreshSession[]
+  emailNormalized     String               @unique
+  passwordHash        String
+  role                UserRole
+  status              AccountStatus        @default(INVITED)
+  emailVerifiedAt     DateTime?
+  lastLoginAt         DateTime?
+  failedLoginCount    Int                  @default(0)
+  lockedUntil         DateTime?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  refreshSessions     RefreshSession[]
   passwordResetTokens PasswordResetToken[]
+  teacherProfile      TeacherProfile?
+  studentProfile      StudentProfile?
+  parentProfile       ParentProfile?
 
   @@index([status, role])
+}
+
+model Institution {
+  id            String         @id @default(cuid())
+  name          String
+  timezone      String         @default("Asia/Kolkata")
+  workingDays   Int[]          @default([1, 2, 3, 4, 5])
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  departments   Department[]
+  academicYears AcademicYear[]
+  holidays      Holiday[]
+}
+
+model Department {
+  id            String           @id @default(cuid())
+  institutionId String
+  name          String
+  code          String
+  isActive      Boolean          @default(true)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  institution   Institution      @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+  classes       Class[]
+  teachers      TeacherProfile[]
+  students      StudentProfile[]
+
+  @@unique([institutionId, code])
+  @@unique([institutionId, name])
+  @@index([institutionId, isActive])
+}
+
+model AcademicYear {
+  id                 String              @id @default(cuid())
+  institutionId      String
+  name               String
+  startsOn           DateTime            @db.Date
+  endsOn             DateTime            @db.Date
+  isCurrent          Boolean             @default(false)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  institution        Institution         @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+  terms              Term[]
+  enrollments        Enrollment[]
+  teacherAssignments TeacherAssignment[]
+  sections           Section[]
+
+  @@unique([institutionId, name])
+  @@index([institutionId, isCurrent])
+}
+
+model Term {
+  id             String       @id @default(cuid())
+  academicYearId String
+  name           String
+  startsOn       DateTime     @db.Date
+  endsOn         DateTime     @db.Date
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+
+  @@unique([academicYearId, name])
+  @@index([academicYearId, startsOn])
+}
+
+model Holiday {
+  id            String      @id @default(cuid())
+  institutionId String
+  name          String
+  date          DateTime    @db.Date
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  institution   Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+
+  @@unique([institutionId, date])
+  @@index([institutionId, date])
+}
+
+model Class {
+  id           String              @id @default(cuid())
+  departmentId String
+  name         String
+  level        Int?
+  isActive     Boolean             @default(true)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  department   Department          @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  sections     Section[]
+  offerings    ClassSubject[]
+  assignments  TeacherAssignment[]
+  enrollments  Enrollment[]
+
+  @@unique([departmentId, name])
+  @@index([departmentId, isActive])
+}
+
+model Section {
+  id             String              @id @default(cuid())
+  classId        String
+  academicYearId String
+  name           String
+  capacity       Int?
+  isActive       Boolean             @default(true)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  class          Class               @relation(fields: [classId], references: [id], onDelete: Restrict)
+  academicYear   AcademicYear        @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  offerings      ClassSubject[]
+  assignments    TeacherAssignment[]
+  enrollments    Enrollment[]
+
+  @@unique([classId, name, academicYearId])
+  @@index([classId, academicYearId, isActive])
+}
+
+model Subject {
+  id          String              @id @default(cuid())
+  code        String              @unique
+  name        String              @unique
+  isActive    Boolean             @default(true)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  offerings   ClassSubject[]
+  assignments TeacherAssignment[]
+}
+
+model ClassSubject {
+  id          String              @id @default(cuid())
+  classId     String
+  sectionId   String?
+  subjectId   String
+  createdAt   DateTime            @default(now())
+  class       Class               @relation(fields: [classId], references: [id], onDelete: Restrict)
+  section     Section?            @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+  subject     Subject             @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  assignments TeacherAssignment[]
+
+  @@index([classId, subjectId])
+  @@index([sectionId])
+}
+
+model TeacherProfile {
+  id           String              @id @default(cuid())
+  userId       String              @unique
+  departmentId String?
+  staffId      String              @unique
+  firstName    String
+  lastName     String
+  phone        String?
+  isActive     Boolean             @default(true)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  user         User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  department   Department?         @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  assignments  TeacherAssignment[]
+
+  @@index([departmentId, isActive])
+}
+
+model TeacherAssignment {
+  id             String         @id @default(cuid())
+  teacherId      String
+  classId        String
+  sectionId      String
+  subjectId      String
+  classSubjectId String
+  academicYearId String
+  isActive       Boolean        @default(true)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  teacher        TeacherProfile @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+  class          Class          @relation(fields: [classId], references: [id], onDelete: Restrict)
+  section        Section        @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+  subject        Subject        @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  classSubject   ClassSubject   @relation(fields: [classSubjectId], references: [id], onDelete: Restrict)
+  academicYear   AcademicYear   @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+
+  @@unique([teacherId, classSubjectId, academicYearId])
+  @@index([teacherId, isActive])
+  @@index([classId, sectionId, subjectId, academicYearId])
+}
+
+model StudentProfile {
+  id               String              @id @default(cuid())
+  userId           String              @unique
+  departmentId     String?
+  studentId        String              @unique
+  firstName        String
+  lastName         String
+  dateOfBirth      DateTime?           @db.Date
+  phone            String?
+  guardianContacts Json?
+  enrollmentStatus EnrollmentStatus    @default(ACTIVE)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  user             User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  department       Department?         @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  enrollments      Enrollment[]
+  parentLinks      ParentStudentLink[]
+
+  @@index([departmentId, enrollmentStatus])
+  @@index([lastName, firstName])
+}
+
+model ParentProfile {
+  id         String              @id @default(cuid())
+  userId     String              @unique
+  firstName  String
+  lastName   String
+  phone      String?
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+  user       User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  childLinks ParentStudentLink[]
+
+  @@index([lastName, firstName])
+}
+
+model ParentStudentLink {
+  id               String         @id @default(cuid())
+  parentId         String
+  studentId        String
+  relationship     String
+  isPrimaryContact Boolean        @default(false)
+  createdAt        DateTime       @default(now())
+  parent           ParentProfile  @relation(fields: [parentId], references: [id], onDelete: Restrict)
+  student          StudentProfile @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@unique([parentId, studentId])
+  @@index([studentId, isPrimaryContact])
+}
+
+model Enrollment {
+  id             String           @id @default(cuid())
+  studentId      String
+  classId        String
+  sectionId      String
+  academicYearId String
+  startsOn       DateTime         @db.Date
+  endsOn         DateTime?        @db.Date
+  status         EnrollmentStatus @default(ACTIVE)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  student        StudentProfile   @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  class          Class            @relation(fields: [classId], references: [id], onDelete: Restrict)
+  section        Section          @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+  academicYear   AcademicYear     @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+
+  @@index([studentId, academicYearId, status])
+  @@index([classId, sectionId, academicYearId, status])
 }
 
 model Permission {
@@ -57,27 +318,27 @@ model Permission {
 }
 
 model RolePermission {
-  role         UserRole
+  role          UserRole
   permissionKey String
-  permission   Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+  permission    Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
 
   @@id([role, permissionKey])
   @@index([permissionKey])
 }
 
 model RefreshSession {
-  id             String    @id @default(cuid())
-  familyId       String
-  userId          String
-  tokenHash       String    @unique
-  expiresAt       DateTime
-  revokedAt       DateTime?
-  revokeReason    String?
-  userAgent       String?
-  ipAddress       String?
-  createdAt       DateTime  @default(now())
-  lastUsedAt      DateTime?
-  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id           String    @id @default(cuid())
+  familyId     String
+  userId       String
+  tokenHash    String    @unique
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  revokeReason String?
+  userAgent    String?
+  ipAddress    String?
+  createdAt    DateTime  @default(now())
+  lastUsedAt   DateTime?
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, revokedAt])
   @@index([familyId])
@@ -85,27 +346,27 @@ model RefreshSession {
 }
 
 model PasswordResetToken {
-  id          String    @id @default(cuid())
-  userId      String
-  tokenHash   String    @unique
-  expiresAt   DateTime
-  usedAt      DateTime?
-  createdAt   DateTime  @default(now())
-  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, usedAt])
   @@index([expiresAt])
 }
 
 model LoginAttempt {
-  id          String   @id @default(cuid())
+  id              String   @id @default(cuid())
   // Store normalized identifier even for unknown accounts; never store a password.
   emailNormalized String
-  succeeded   Boolean
-  occurredAt  DateTime @default(now())
-  ipAddress   String?
-  userAgent   String?
-  failureCode String?
+  succeeded       Boolean
+  occurredAt      DateTime @default(now())
+  ipAddress       String?
+  userAgent       String?
+  failureCode     String?
 
   @@index([emailNormalized, occurredAt])
   @@index([ipAddress, occurredAt])

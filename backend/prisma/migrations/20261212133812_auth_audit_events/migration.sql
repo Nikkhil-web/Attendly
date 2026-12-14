@@ -23,3 +23,5 @@ CREATE INDEX "AuthAuditEvent_action_occurredAt_idx" ON "AuthAuditEvent"("action"
 
 -- CreateIndex
 CREATE INDEX "AuthAuditEvent_emailNormalized_occurredAt_idx" ON "AuthAuditEvent"("emailNormalized", "occurredAt");
+
+ALTER TYPE "AuthAuditAction" ADD VALUE 'ADMIN_MUTATION';

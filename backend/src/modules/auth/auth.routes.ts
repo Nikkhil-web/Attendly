@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import argon2 from 'argon2';
 import { rateLimit } from 'express-rate-limit';
@@ -8,10 +8,12 @@ import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { sendPasswordResetEmail } from './mailer.js';
+import { createAccessToken } from './access-token.js';
+import { authenticate, requireTrustedOrigin } from '../../middleware/auth.js';
 
 export const authRouter = Router();
-const loginLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false, message: { success: false, error: { code: 'RATE_LIMITED', message: 'Too many attempts. Try again later.' } } });
-const resetLimiter = rateLimit({ windowMs: 60 * 60_000, limit: 5, standardHeaders: 'draft-8', legacyHeaders: false });
+const loginLimiter = rateLimit({ windowMs: 15 * 60_000, limit: env.NODE_ENV === 'test' ? 1000 : 10, standardHeaders: 'draft-8', legacyHeaders: false, message: { success: false, error: { code: 'RATE_LIMITED', message: 'Too many attempts. Try again later.' } } });
+const resetLimiter = rateLimit({ windowMs: 60 * 60_000, limit: env.NODE_ENV === 'test' ? 1000 : 5, standardHeaders: 'draft-8', legacyHeaders: false });
 const genericFailure = () => new AppError('Unable to authenticate with the supplied credentials', 401, 'AUTH_FAILED');
 const normalizeEmail = (email: string) => email.trim().toLowerCase();
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -32,25 +34,6 @@ function refreshCookie(req: Request): string | undefined {
   const prefix = `${env.AUTH_COOKIE_NAME}=`;
   const value = req.headers.cookie?.split(';').map((part) => part.trim()).find((part) => part.startsWith(prefix));
   return value ? decodeURIComponent(value.slice(prefix.length)) : undefined;
-}
-function signAccessToken(payload: { sub: string; role: string; sid: string }): string {
-  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-  const now = Math.floor(Date.now() / 1000);
-  const body = Buffer.from(JSON.stringify({ ...payload, iat: now, exp: now + env.ACCESS_TOKEN_TTL_SECONDS })).toString('base64url');
-  const input = `${header}.${body}`;
-  const signature = createHmac('sha256', env.ACCESS_TOKEN_SECRET).update(input).digest('base64url');
-  return `${input}.${signature}`;
-}
-function verifyAccessToken(token: string): { sub: string; role: string; sid: string } {
-  const [header, body, signature] = token.split('.');
-  if (!header || !body || !signature) throw genericFailure();
-  const expected = createHmac('sha256', env.ACCESS_TOKEN_SECRET).update(`${header}.${body}`).digest();
-  let received: Buffer;
-  try { received = Buffer.from(signature, 'base64url'); } catch { throw genericFailure(); }
-  if (received.length !== expected.length || !timingSafeEqual(received, expected)) throw genericFailure();
-  const payload = JSON.parse(Buffer.from(body, 'base64url').toString()) as { sub?: string; role?: string; sid?: string; exp?: number };
-  if (!payload.sub || !payload.role || !payload.sid || !payload.exp || payload.exp <= Date.now() / 1000) throw genericFailure();
-  return { sub: payload.sub, role: payload.role, sid: payload.sid };
 }
 function requestDetails(req: Request) {
   return { ipAddress: req.ip ?? null, userAgent: req.get('user-agent')?.slice(0, 500) ?? null };
@@ -78,10 +61,10 @@ function publicUser(user: { id: string; email: string; role: string; status: str
 }
 function respondWithSession(res: Response, user: { id: string; email: string; role: string; status: string }, session: { token: string; session: { id: string }; expiresAt: Date }) {
   setRefreshCookie(res, session.token, env.REFRESH_TOKEN_TTL_DAYS * 86_400);
-  return res.json({ success: true, data: { user: publicUser(user), accessToken: signAccessToken({ sub: user.id, role: user.role, sid: session.session.id }), expiresAt: session.expiresAt.toISOString() } });
+  return res.json({ success: true, data: { user: publicUser(user), accessToken: createAccessToken({ sub: user.id, role: user.role, sid: session.session.id }), expiresAt: session.expiresAt.toISOString() } });
 }
 
-authRouter.post('/login', loginLimiter, async (req, res, next) => {
+authRouter.post('/login', requireTrustedOrigin, loginLimiter, async (req, res, next) => {
   try {
     const input = z.object({ email: z.string().email().max(320), password: z.string().min(1).max(1024) }).parse(req.body);
     const emailNormalized = normalizeEmail(input.email);
@@ -110,7 +93,7 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
-authRouter.post('/refresh', async (req, res, next) => {
+authRouter.post('/refresh', requireTrustedOrigin, async (req, res, next) => {
   try {
     const raw = refreshCookie(req);
     if (!raw) throw genericFailure();
@@ -137,7 +120,7 @@ authRouter.post('/refresh', async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
-authRouter.post('/logout', async (req, res, next) => {
+authRouter.post('/logout', requireTrustedOrigin, async (req, res, next) => {
   try {
     const raw = refreshCookie(req);
     if (raw) await prisma.refreshSession.updateMany({ where: { tokenHash: hashToken(raw), revokedAt: null }, data: { revokedAt: new Date(), revokeReason: 'logout' } });
@@ -146,26 +129,18 @@ authRouter.post('/logout', async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
-authRouter.post('/logout-all', async (req, res, next) => {
+authRouter.post('/logout-all', requireTrustedOrigin, authenticate, async (req, res, next) => {
   try {
-    const token = req.get('authorization')?.replace(/^Bearer\s+/i, '');
-    if (!token) throw genericFailure();
-    const claims = verifyAccessToken(token);
-    await prisma.refreshSession.updateMany({ where: { userId: claims.sub, revokedAt: null }, data: { revokedAt: new Date(), revokeReason: 'logout_all' } });
+    await prisma.refreshSession.updateMany({ where: { userId: req.auth!.id, revokedAt: null }, data: { revokedAt: new Date(), revokeReason: 'logout_all' } });
     clearRefreshCookie(res);
     return res.json({ success: true, data: { loggedOut: true } });
   } catch (error) { return next(error); }
 });
 
-authRouter.get('/me', async (req, res, next) => {
+authRouter.get('/me', authenticate, async (req, res, next) => {
   try {
-    const token = req.get('authorization')?.replace(/^Bearer\s+/i, '');
-    if (!token) throw genericFailure();
-    const claims = verifyAccessToken(token);
-    const user = await prisma.user.findUnique({ where: { id: claims.sub } });
-    if (!user || user.status !== 'ACTIVE') throw genericFailure();
-    const permissions = await prisma.rolePermission.findMany({ where: { role: user.role }, select: { permissionKey: true } });
-    return res.json({ success: true, data: { user: publicUser(user), permissions: permissions.map((p) => p.permissionKey) } });
+    const { id, email, role, status, permissions } = req.auth!;
+    return res.json({ success: true, data: { user: publicUser({ id, email, role, status }), permissions } });
   } catch (error) { return next(error); }
 });
 
@@ -208,13 +183,10 @@ authRouter.post('/reset-password', resetLimiter, async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
-authRouter.post('/change-password', async (req, res, next) => {
+authRouter.post('/change-password', requireTrustedOrigin, authenticate, async (req, res, next) => {
   try {
-    const token = req.get('authorization')?.replace(/^Bearer\s+/i, '');
-    if (!token) throw genericFailure();
-    const claims = verifyAccessToken(token);
     const input = z.object({ currentPassword: z.string().min(1).max(1024), newPassword: passwordSchema }).parse(req.body);
-    const user = await prisma.user.findUnique({ where: { id: claims.sub } });
+    const user = await prisma.user.findUnique({ where: { id: req.auth!.id } });
     if (!user || !await argon2.verify(user.passwordHash, input.currentPassword).catch(() => false)) throw genericFailure();
     const passwordHash = await argon2.hash(input.newPassword, { type: argon2.argon2id });
     await prisma.$transaction([
