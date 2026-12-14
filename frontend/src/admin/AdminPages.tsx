@@ -606,18 +606,19 @@ function StudentRegistrationWizard({
       startsOn: new Date(
         `${String(form.get("startsOn"))}T00:00:00.000Z`,
       ).toISOString(),
+      ...(parentId
+        ? {
+            parentLink: {
+              parentId,
+              relationship,
+              isPrimaryContact: primary,
+            },
+          }
+        : {}),
     };
     try {
       const student = await registerStudent(payload);
       setRegisteredStudentId(student.id);
-      if (parentId)
-        await linkChild(parentId, {
-          studentId: student.id,
-          relationship,
-          isPrimaryContact: primary,
-        }).catch((cause) => {
-          throw new Error(`Student ${student.studentId} was registered, but the parent link failed: ${cause instanceof Error ? cause.message : "unknown error"}. Link the parent from the Parent management page.`);
-        });
       onRegistered();
     } catch (cause) {
       setError(
@@ -647,6 +648,7 @@ function StudentRegistrationWizard({
         ))}
       </div>
       <form
+        noValidate
         onChange={(event) => {
           const target = event.target;
           if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement)
@@ -654,13 +656,26 @@ function StudentRegistrationWizard({
         }}
         onSubmit={(event) => {
           if (step < 3) {
+            event.preventDefault();
             const form = new FormData(event.currentTarget);
-            if (step === 2 && !String(form.get("startsOn"))) {
-              event.preventDefault();
-              setError("Choose an enrollment start date before continuing.");
+            const activeFields = event.currentTarget.querySelector(
+              ".admin-step-fields:not([hidden])",
+            );
+            const invalidField = activeFields?.querySelector<
+              HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+            >("input:invalid, select:invalid, textarea:invalid");
+            if (invalidField) {
+              invalidField.reportValidity();
               return;
             }
-            event.preventDefault();
+            if (
+              step === 1 &&
+              String(form.get("guardianName") ?? "").trim() &&
+              !String(form.get("guardianPhone") ?? "").trim()
+            ) {
+              setError("Enter a phone number for the guardian or clear the guardian name.");
+              return;
+            }
             setError("");
             setStep(step + 1);
             return;
@@ -920,12 +935,12 @@ function StudentProfileDrawer({
           )}
         </section>
         <section>
-          <h3>Enrollment / face enrollment</h3>
+          <h3>Enrollment status</h3>
+          <p><StatusBadge value={student.enrollmentStatus} /></p>
+          <h3>Face enrollment</h3>
           <p>
-            <StatusBadge value={student.enrollmentStatus} />{" "}
-            <span className="admin-muted">
-              Face enrollment will be available in Phase 4.
-            </span>
+            <StatusBadge value="DEFERRED" />{" "}
+            <span className="admin-muted">Face enrollment status will be available in Phase 4.</span>
           </p>
         </section>
       </aside>

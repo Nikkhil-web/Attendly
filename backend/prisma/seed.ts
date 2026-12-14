@@ -81,21 +81,23 @@ try {
     update: { name: "Biology", isActive: true },
     create: { code: "SCI-BIO", name: "Biology" },
   });
-  await prisma.classSubject.upsert({
+  const offering = await prisma.classSubject.findFirst({
     where: {
-      classId_sectionId_subjectId: {
-        classId: classroom.id,
-        sectionId: section.id,
-        subjectId: subject.id,
-      },
-    },
-    update: {},
-    create: {
       classId: classroom.id,
       sectionId: section.id,
       subjectId: subject.id,
     },
+    select: { id: true },
   });
+  if (!offering) {
+    await prisma.classSubject.create({
+      data: {
+        classId: classroom.id,
+        sectionId: section.id,
+        subjectId: subject.id,
+      },
+    });
+  }
   await prisma.holiday.upsert({
     where: {
       institutionId_date: {

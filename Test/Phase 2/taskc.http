@@ -1,7 +1,8 @@
 @baseUrl = http://localhost:8000/api/v1/auth
 @email = admin@example.edu
-@password = StrongPass1234
+@password = Adminlogin123
 
+@taskCAccessToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjbXhraG85YTQwMDAwYmptb3Bxb3hxcHkwIiwicm9sZSI6IkFETUlOIiwic2lkIjoiY214bjZ0MmUyMDAwbGJqdTAzbmc0emFxbiIsImlhdCI6MTc5NzI0NzU4MywiZXhwIjoxNzk3MjQ4MTgzfQ.DUyh67JFte5o8Son-A3W_2OMXLqke_8h6oxyuNU4QpM
 ### Login to create a valid access token and refresh cookie
 # Use credentials for an active, verified account.
 # @name login

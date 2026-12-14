@@ -131,7 +131,7 @@ Confirmed decisions (2026-12-11):
 - **Face SDK/model** and matching threshold (Phase 4).
 - **Term dates** (configured in Phase 3; timezone is IST).
 - **Hosting/cloud provider** and production email provider (SMS later, Phases 13 and 15).
-- **Student email provisioning** — admin creates the address; confirm whether it is a real mailbox or a login-only alias, since password resets and notifications need deliverability.
+- **Student email provisioning** — Phase 3 creates a unique login email address; Phase 15 configures provider-supported mailbox or alias provisioning and verifies delivery for password resets and notifications. The `.local` alias is development-only.
 - **Session duration** — admin-configured, with no default; confirm a recommended starting value during Phase 5.
 - **Dispute SLA and evidence retention** (Phase 11).
 

@@ -118,12 +118,12 @@
 
 ## Acceptance criteria
 
-- [ ] Each role can log in and lands on its own dashboard.
-- [ ] A logged-out user cannot reach protected pages or APIs.
-- [ ] A student cannot call teacher/admin APIs, and a parent cannot read another family's data.
-- [ ] Refresh-token reuse invalidates the session family.
-- [ ] Failed and successful logins are auditable with IP and user agent.
-- [ ] Passwords are never logged or returned.
+- [x] Each role can log in and lands on its own dashboard.
+- [x] A logged-out user cannot reach protected pages or APIs.
+- [x] A student cannot call teacher/admin APIs, and a parent cannot read another family's data.
+- [x] Refresh-token reuse invalidates the session family.
+- [x] Failed and successful logins are auditable with IP and user agent.
+- [x] Passwords are never logged or returned.
 
 ## Out of scope
 

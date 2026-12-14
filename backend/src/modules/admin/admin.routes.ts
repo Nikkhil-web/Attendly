@@ -269,6 +269,13 @@ const studentInput = z.object({
     .max(8)
     .optional(),
   departmentId: z.string().min(1).optional(),
+  parentLink: z
+    .object({
+      parentId: z.string().min(1),
+      relationship: z.string().trim().min(1).max(40),
+      isPrimaryContact: z.boolean().optional(),
+    })
+    .optional(),
   classId: z.string().min(1),
   sectionId: z.string().min(1),
   academicYearId: z.string().min(1),
@@ -303,6 +310,7 @@ function mountCrud<T extends z.ZodTypeAny>(config: {
   patchSchema?: z.ZodObject<z.ZodRawShape>;
   fields: string[];
   searchFields: string[];
+  supportsActive?: boolean;
   include?: object;
   buildWhere?: (query: z.infer<typeof pageQuery>) => object;
   auditEntity?: string;
@@ -314,7 +322,7 @@ function mountCrud<T extends z.ZodTypeAny>(config: {
     handle(async (req, res) => {
       const query = pageQuery.parse(req.query);
       const where = {
-        ...whereActive(query),
+        ...(config.supportsActive === false ? {} : whereActive(query)),
         ...(config.buildWhere?.(query) ?? {}),
         ...(query.search
           ? {
@@ -460,6 +468,7 @@ mountCrud({
   patchSchema: yearPatchInput,
   fields: ["name", "startsOn", "endsOn", "createdAt"],
   searchFields: ["name"],
+  supportsActive: false,
 });
 adminRouter.get(
   "/academic-years",
@@ -738,44 +747,46 @@ adminRouter.post(
   requireTrustedOrigin,
   handle(async (req, res) => {
     const input = body(assignmentInput, req);
-    const [teacher, offering, year] = await Promise.all([
-      prisma.teacherProfile.findUnique({
-        where: { id: input.teacherId },
-        include: { user: true },
-      }),
-      prisma.classSubject.findUnique({
-        where: { id: input.classSubjectId },
-        include: { section: true, class: true, subject: true },
-      }),
-      prisma.academicYear.findUnique({ where: { id: input.academicYearId } }),
-    ]);
-    if (!teacher?.isActive || teacher.user.status !== "ACTIVE")
-      fail(
-        "Deactivated teachers cannot receive assignments",
-        409,
-        "INACTIVE_USER",
-      );
-    if (
-      !offering ||
-      !offering.class.isActive ||
-      !offering.subject.isActive ||
-      !offering.section?.isActive ||
-      offering.section.academicYearId !== input.academicYearId ||
-      !year
-    )
-      fail(
-        "Assignment must reference an active section-specific subject offering in the selected academic year",
-      );
-    const data = {
-      teacherId: input.teacherId,
-      classSubjectId: offering.id,
-      classId: offering.classId,
-      sectionId: offering.sectionId!,
-      subjectId: offering.subjectId,
-      academicYearId: input.academicYearId,
-    };
     try {
       const after = await prisma.$transaction(async (tx) => {
+        const [teacher, offering, year] = await Promise.all([
+          tx.teacherProfile.findUnique({
+            where: { id: input.teacherId },
+            include: { user: true },
+          }),
+          tx.classSubject.findUnique({
+            where: { id: input.classSubjectId },
+            include: { section: true, class: true, subject: true },
+          }),
+          tx.academicYear.findUnique({
+            where: { id: input.academicYearId },
+          }),
+        ]);
+        if (!teacher?.isActive || teacher.user.status !== "ACTIVE")
+          fail(
+            "Deactivated teachers cannot receive assignments",
+            409,
+            "INACTIVE_USER",
+          );
+        if (
+          !offering ||
+          !offering.class.isActive ||
+          !offering.subject.isActive ||
+          !offering.section?.isActive ||
+          offering.section.academicYearId !== input.academicYearId ||
+          !year
+        )
+          fail(
+            "Assignment must reference an active section-specific subject offering in the selected academic year",
+          );
+        const data = {
+          teacherId: input.teacherId,
+          classSubjectId: offering.id,
+          classId: offering.classId,
+          sectionId: offering.sectionId!,
+          subjectId: offering.subjectId,
+          academicYearId: input.academicYearId,
+        };
         const item = await tx.teacherAssignment.create({ data });
         await audit(tx, req, "create", "TeacherAssignment", item.id, {
           after: item,
@@ -784,6 +795,15 @@ adminRouter.post(
       });
       return res.status(201).json({ success: true, data: after });
     } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      )
+        fail(
+          "This teacher is already assigned to this subject offering for the selected academic year",
+          409,
+          "DUPLICATE_ASSIGNMENT",
+        );
       return emailConflict(error);
     }
   }),
@@ -1127,12 +1147,12 @@ adminRouter.post(
     ]);
     if (
       !parent ||
-      parent.user.status !== "ACTIVE" ||
+      !["ACTIVE", "INVITED"].includes(parent.user.status) ||
       !student ||
-      student.user.status !== "ACTIVE"
+      !["ACTIVE", "INVITED"].includes(student.user.status)
     )
       fail(
-        "Only active parent and student accounts can be linked",
+        "Only active or invited parent and student accounts can be linked",
         409,
         "INACTIVE_USER",
       );
@@ -1258,40 +1278,54 @@ adminRouter.post(
   requireTrustedOrigin,
   handle(async (req, res) => {
     const input = body(studentInput, req);
-    const academicYear = await prisma.academicYear.findUnique({
-      where: { id: input.academicYearId },
-    });
-    const classroom = await prisma.class.findUnique({
-      where: { id: input.classId },
-      include: { department: true },
-    });
-    const section = await prisma.section.findUnique({
-      where: { id: input.sectionId },
-    });
-    if (
-      !academicYear ||
-      !classroom?.isActive ||
-      !section?.isActive ||
-      section.classId !== input.classId ||
-      section.academicYearId !== input.academicYearId
-    )
-      fail(
-        "Enrollment requires an active class and a section belonging to that class and academic year",
-      );
-    if (
-      !classroom.department.isActive ||
-      (input.departmentId && input.departmentId !== classroom.departmentId)
-    )
-      fail("Student department must match the selected class");
-    const yearLabel = input.startsOn.getUTCFullYear();
-    const studentId = input.studentId ?? generatedStudentId(yearLabel);
-    const email = input.email ?? studentEmailFor(studentId);
-    const emailNormalized = normalizeEmail(email);
     const hash = await invitePasswordHash(
       randomBytes(32).toString("base64url"),
     );
     try {
       const result = await prisma.$transaction(async (tx) => {
+        const [academicYear, classroom, section, parent] = await Promise.all([
+          tx.academicYear.findUnique({ where: { id: input.academicYearId } }),
+          tx.class.findUnique({
+            where: { id: input.classId },
+            include: { department: true },
+          }),
+          tx.section.findUnique({ where: { id: input.sectionId } }),
+          input.parentLink
+            ? tx.parentProfile.findUnique({
+                where: { id: input.parentLink.parentId },
+                include: { user: true },
+              })
+            : Promise.resolve(null),
+        ]);
+        if (
+          !academicYear ||
+          !classroom?.isActive ||
+          !section?.isActive ||
+          section.classId !== input.classId ||
+          section.academicYearId !== input.academicYearId
+        )
+          fail(
+            "Enrollment requires an active class and a section belonging to that class and academic year",
+          );
+        if (
+          !classroom.department.isActive ||
+          (input.departmentId && input.departmentId !== classroom.departmentId)
+        )
+          fail("Student department must match the selected class");
+        if (
+          input.parentLink &&
+          (!parent || !["ACTIVE", "INVITED"].includes(parent.user.status))
+        )
+          fail(
+            "Only an active or invited parent account can be linked during registration",
+            409,
+            "INACTIVE_USER",
+          );
+
+        const yearLabel = input.startsOn.getUTCFullYear();
+        const studentId = input.studentId ?? generatedStudentId(yearLabel);
+        const email = input.email ?? studentEmailFor(studentId);
+        const emailNormalized = normalizeEmail(email);
         if (await tx.user.findUnique({ where: { emailNormalized } }))
           fail("Email is already in use", 409, "DUPLICATE_EMAIL");
         if (await tx.studentProfile.findUnique({ where: { studentId } }))
@@ -1331,10 +1365,35 @@ adminRouter.post(
             startsOn: input.startsOn,
           },
         });
+        let parentLink = null;
+        if (input.parentLink && parent) {
+          if (input.parentLink.isPrimaryContact)
+            await tx.parentStudentLink.updateMany({
+              where: { studentId: profile.id },
+              data: { isPrimaryContact: false },
+            });
+          parentLink = await tx.parentStudentLink.create({
+            data: {
+              parentId: parent.id,
+              studentId: profile.id,
+              relationship: input.parentLink.relationship,
+              isPrimaryContact: input.parentLink.isPrimaryContact ?? false,
+            },
+          });
+          await audit(tx, req, "link", "ParentStudentLink", parentLink.id, {
+            after: parentLink,
+          });
+        }
         await audit(tx, req, "create", "StudentProfile", profile.id, {
-          after: { profile, enrollment, email: emailNormalized, invited: true },
+          after: {
+            profile,
+            enrollment,
+            parentLink,
+            email: emailNormalized,
+            invited: true,
+          },
         });
-        return { ...profile, enrollment };
+        return { ...profile, enrollment, parentLink };
       });
       return res.status(201).json({ success: true, data: result });
     } catch (error) {

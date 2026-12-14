@@ -22,7 +22,7 @@ test('logs an admin in and out', async ({ page }) => {
   await page.getByLabel('Email address').fill(admin.email);
   await page.getByLabel('Password').fill('StrongPassword123');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'Good morning, Admin' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Institution overview' })).toBeVisible();
   await expect(page.getByText(admin.email)).toBeVisible();
 
   await page.getByRole('button', { name: 'Sign out' }).click();

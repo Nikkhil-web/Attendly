@@ -72,6 +72,7 @@
 - [ ] Define environments: local, staging, production.
 - [ ] Finalize CI/CD: build, test, migrate, deploy, smoke test, rollback.
 - [ ] Provision managed PostgreSQL, Redis (if used), object storage, and the email provider; add SMS/push providers only when those channels are enabled.
+- [ ] Configure deliverable student email provisioning for registration using a provider-supported mailbox or alias integration; verify uniqueness, password-reset delivery, and notification delivery. Keep generated `.local` login aliases development-only and unavailable for production accounts.
 - [ ] Configure domains, TLS, DNS, and environment secrets.
 - [ ] Run production migrations and seed the first admin safely.
 - [ ] Add database backup schedules and retention.

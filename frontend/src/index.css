@@ -65,6 +65,7 @@
 .admin-badge-invited { background:#f5f0e5; color:#886c32; }
 .admin-badge-suspended,.admin-badge-inactive,.admin-badge-deactivated,.admin-badge-withdrawn { background:#f7ecea; color:#985047; }
 .admin-badge-completed { background:#eaf0f5; color:#506d84; }
+.admin-badge-deferred { background:#f0f2ef; color:#68716a; }
 .admin-pagination { align-items:center; color:#8a908c; display:flex; font-size:10px; justify-content:space-between; padding:12px 0 13px; }
 .admin-pagination>div { display:flex; gap:7px; }
 .admin-pagination .ui-button { font-size:10px; min-height:31px; padding:6px 10px; }

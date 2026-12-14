@@ -37,7 +37,7 @@
 - [x] Student data confirmed: manual entry only; CSV import deferred.
 - [x] Timezone confirmed: Asia/Kolkata (IST); working week is Mon–Fri with configurable holidays.
 - [x] UI styling confirmed: Tailwind CSS + accessible headless components.
-- [x] Student emails confirmed: the admin creates/provisions a unique email for every student during registration.
+- [x] Student emails confirmed: the admin assigns a unique email login address to every student during registration; production mailbox or alias delivery is configured in Phase 15.
 - [x] Write ADR-001: PostgreSQL + Prisma (confirmed choice).
 - [x] Write ADR-002: email + password auth, JWT access token, rotating refresh cookie, Argon2.
 - [x] Write ADR-003: Tailwind CSS + accessible headless component approach (confirmed choice).
