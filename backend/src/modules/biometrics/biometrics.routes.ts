@@ -30,6 +30,104 @@ const enrollmentSchema = z.object({
   }).strict(),
 }).strict();
 
+const enrollmentListQuery = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  search: z.string().trim().max(100).optional(),
+});
+
+const safeFailureMessages: Record<EnrollmentFailureCode, string> = {
+  CAMERA_DENIED: 'Camera access was denied. Allow access or use the manual attendance process.',
+  NO_FACE: 'No face was detected. Adjust the camera position and retry.',
+  MULTIPLE_FACES: 'More than one face was detected. Retry with only the student in view.',
+  LOW_LIGHT: 'Lighting was too low. Improve the lighting and retry.',
+  FACE_QUALITY: 'The capture did not meet the demo quality checks. Retry with the face centered and in focus.',
+  LIVENESS_FAILED: 'The movement prompt was not completed. Retry the prompt.',
+  MODEL_ERROR: 'The local face guidance model could not complete. Retry or use manual review.',
+  DUPLICATE_FACE: 'A possible duplicate was found and needs operator review.',
+  CONSENT_MISSING: 'Required consent was not recorded. Confirm consent before retrying.',
+  STUDENT_INELIGIBLE: 'The student is not eligible for enrollment. Review the student account status.',
+  OPERATOR_ABORTED: 'The operator stopped the attempt. Start again when ready.',
+  UNKNOWN: 'The attempt could not be completed. Retry or use manual review.',
+};
+
+biometricsRouter.get('/admin/biometric-enrollments', authenticate, requirePermission('biometrics.enrollment.manage'), handle(async (req, res) => {
+  const query = enrollmentListQuery.parse(req.query);
+  const search = query.search;
+  const where: Prisma.StudentProfileWhereInput = search ? {
+    OR: [
+      { firstName: { contains: search, mode: 'insensitive' } },
+      { lastName: { contains: search, mode: 'insensitive' } },
+      { studentId: { contains: search, mode: 'insensitive' } },
+      { user: { email: { contains: search, mode: 'insensitive' } } },
+    ],
+  } : {};
+  const [students, total] = await Promise.all([
+    prisma.studentProfile.findMany({
+      where,
+      skip: (query.page - 1) * query.pageSize,
+      take: query.pageSize,
+      orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        studentId: true,
+        firstName: true,
+        lastName: true,
+        faceProfile: {
+          select: {
+            status: true,
+            templateVersion: true,
+            enrolledAt: true,
+            attempts: {
+              orderBy: { startedAt: 'desc' },
+              take: 10,
+              select: { id: true, outcome: true, failureCode: true, startedAt: true, completedAt: true },
+            },
+          },
+        },
+        enrollmentAttempts: {
+          where: { faceProfileId: null },
+          orderBy: { startedAt: 'desc' },
+          take: 10,
+          select: { id: true, outcome: true, failureCode: true, startedAt: true, completedAt: true },
+        },
+      },
+    }),
+    prisma.studentProfile.count({ where }),
+  ]);
+  const data = students.map((student) => {
+    const attempts = [...(student.faceProfile?.attempts ?? []), ...student.enrollmentAttempts]
+      .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
+      .slice(0, 10)
+      .map((attempt) => ({
+        id: attempt.id,
+        outcome: attempt.outcome,
+        attemptedAt: attempt.startedAt,
+        completedAt: attempt.completedAt,
+        failureMessage: attempt.failureCode ? safeFailureMessages[attempt.failureCode] : null,
+      }));
+    const profileStatus = student.faceProfile?.status;
+    const status = profileStatus === 'ACTIVE'
+      ? 'ACTIVE'
+      : profileStatus === 'REVOKED'
+        ? 'REVOKED'
+        : profileStatus === 'FAILED' || attempts[0]?.outcome === 'FAILED'
+          ? 'FAILED'
+          : 'NOT_ENROLLED';
+    return {
+      id: student.id,
+      studentId: student.studentId,
+      firstName: student.firstName,
+      lastName: student.lastName,
+      status,
+      templateVersion: profileStatus === 'ACTIVE' ? student.faceProfile?.templateVersion ?? null : null,
+      enrolledAt: profileStatus === 'ACTIVE' ? student.faceProfile?.enrolledAt ?? null : null,
+      attempts,
+    };
+  });
+  return res.json({ success: true, data: { data, pagination: { page: query.page, pageSize: query.pageSize, total, pageCount: Math.ceil(total / query.pageSize) } } });
+}));
+
 function handle(handler: (req: Request, res: Response) => Promise<unknown>): RequestHandler {
   return (req, res, next) => { void handler(req, res).catch(next); };
 }

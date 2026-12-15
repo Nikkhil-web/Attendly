@@ -9,6 +9,22 @@ export interface Page<T> {
     pageCount: number;
   };
 }
+export interface BiometricEnrollment {
+  id: string;
+  studentId: string;
+  firstName: string;
+  lastName: string;
+  status: "NOT_ENROLLED" | "ACTIVE" | "FAILED" | "REVOKED";
+  templateVersion: number | null;
+  enrolledAt: string | null;
+  attempts: Array<{
+    id: string;
+    outcome: "SUCCEEDED" | "FAILED";
+    attemptedAt: string;
+    completedAt: string | null;
+    failureMessage: string | null;
+  }>;
+}
 export interface RecordBase {
   id: string;
   isActive?: boolean;

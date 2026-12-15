@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 import { AdminPageFrame, useAdminList } from "./AdminComponents";
 import type { Student } from "./admin-api";
@@ -13,8 +14,8 @@ const consentVersion = "phase4-consent-v1";
 
 type Step = "consent" | "capture" | "review";
 type QualityState = "waiting" | "pass" | "fail";
-type CaptureQuality = { face: QualityState; centered: QualityState; pose: QualityState; lighting: QualityState; blur: QualityState; occlusion: QualityState };
-const emptyQuality: CaptureQuality = { face: "waiting", centered: "waiting", pose: "waiting", lighting: "waiting", blur: "waiting", occlusion: "waiting" };
+type CaptureQuality = { face: QualityState; centered: QualityState; pose: QualityState; lighting: QualityState; blur: QualityState; landmarks: QualityState };
+const emptyQuality: CaptureQuality = { face: "waiting", centered: "waiting", pose: "waiting", lighting: "waiting", blur: "waiting", landmarks: "waiting" };
 const captureAngles = ["Face forward", "Turn slightly left", "Turn slightly right"];
 
 function estimateQuality(video: HTMLVideoElement, landmarks: Array<{ x: number; y: number; z: number; visibility?: number }>): CaptureQuality {
@@ -28,7 +29,11 @@ function estimateQuality(video: HTMLVideoElement, landmarks: Array<{ x: number; 
   const eyeSpan = Math.abs(rightEye.x - leftEye.x);
   const eyeLevel = Math.abs(rightEye.y - leftEye.y);
   const noseOffset = eyeSpan > 0 ? Math.abs(nose.x - (leftEye.x + rightEye.x) / 2) / eyeSpan : 1;
-  const visibleRatio = landmarks.filter((point) => point.visibility === undefined || point.visibility > 0.55).length / landmarks.length;
+  const keyLandmarkIndices = [1, 33, 61, 13, 14, 291, 263];
+  const keyLandmarksInFrame = keyLandmarkIndices.filter((index) => {
+    const point = landmarks[index];
+    return point && Number.isFinite(point.x) && Number.isFinite(point.y) && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1;
+  }).length / keyLandmarkIndices.length;
   const sample = document.createElement("canvas");
   sample.width = 64;
   sample.height = 36;
@@ -58,11 +63,13 @@ function estimateQuality(video: HTMLVideoElement, landmarks: Array<{ x: number; 
     pose: eyeLevel / Math.max(eyeSpan, 0.001) <= 0.18 && noseOffset <= 0.28 ? "pass" : "fail",
     lighting: mean >= 45 && mean <= 220 && variance >= 120 ? "pass" : "fail",
     blur: laplacian >= 75 ? "pass" : "fail",
-    occlusion: visibleRatio >= 0.9 ? "pass" : "fail",
+    landmarks: keyLandmarksInFrame >= 0.9 ? "pass" : "fail",
   };
 }
 
 export function FaceCapturePrototype() {
+  const [searchParams] = useSearchParams();
+  const requestedStudentId = searchParams.get("studentId") ?? "";
   const students = useAdminList<Student>("students", { page: 1, pageSize: 100, active: true });
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -89,6 +96,12 @@ export function FaceCapturePrototype() {
   const [error, setError] = useState("");
 
   const selectedStudent = students.data?.data.find((student) => student.id === studentId);
+
+  useEffect(() => {
+    if (requestedStudentId && students.data?.data.some((student) => student.id === requestedStudentId)) {
+      setStudentId(requestedStudentId);
+    }
+  }, [requestedStudentId, students.data]);
 
   function stopCamera() {
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
@@ -282,8 +295,9 @@ export function FaceCapturePrototype() {
             </div>
             <p role="status" aria-live="polite">{message}</p>
             <ul className="face-quality-list" aria-label="Provisional capture guidance">
-              {([ ["face", "Face size"], ["centered", "Centering"], ["pose", "Pose"], ["lighting", "Lighting"], ["blur", "Image clarity"], ["occlusion", "Landmark visibility"] ] as const).map(([key, label]) => <li key={key}><span>{label}</span><strong className={`quality-${quality[key]}`}>{quality[key] === "pass" ? "Looks good" : quality[key] === "fail" ? "Adjust" : "Waiting"}</strong></li>)}
+              {([ ["face", "Face size"], ["centered", "Centering"], ["pose", "Pose"], ["lighting", "Lighting"], ["blur", "Image clarity"], ["landmarks", "Key landmarks in frame"] ] as const).map(([key, label]) => <li key={key}><span>{label}</span><strong className={`quality-${quality[key]}`}>{quality[key] === "pass" ? "Looks good" : quality[key] === "fail" ? "Adjust" : "Waiting"}</strong></li>)}
             </ul>
+            <p className="face-enrollment-draft">The landmark check only confirms estimated eye, nose, and mouth points are inside the camera frame. It does not detect physical occlusion or identify the student.</p>
             <p className="face-enrollment-draft">These are provisional device-side guidance heuristics, not approved enrollment quality thresholds. Values are not recorded or transmitted.</p>
             <div className="face-liveness-prompt" aria-live="polite">
               <strong>Random movement check</strong>

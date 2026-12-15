@@ -57,6 +57,10 @@
 .admin-row-actions { align-items:center; display:flex; gap:12px; }
 .admin-row-actions button,.admin-card td>button { background:none; border:0; color:var(--green-dark); cursor:pointer; font-size:10px; font-weight:650; padding:4px 0; }
 .admin-row-actions button:hover,.admin-card td>button:hover { text-decoration:underline; }
+.biometric-attempt-list { display:grid; gap:8px; list-style:none; margin:0; min-width:220px; padding:0; }
+.biometric-attempt-list li { display:grid; gap:3px; font-size:10px; line-height:1.45; }
+.biometric-attempt-list li+li { border-top:1px solid var(--line); padding-top:7px; }
+.biometric-attempt-list time,.biometric-attempt-list span { color:#727974; }
 .admin-danger-link { background:none!important; border:0!important; color:#9a4e43!important; cursor:pointer; font-size:10px!important; padding:4px 0!important; }
 .admin-name-button { background:none; border:0; color:inherit; cursor:pointer; padding:0; text-align:left; }
 .admin-name-button:hover strong { color:var(--green-dark); text-decoration:underline; }

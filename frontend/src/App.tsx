@@ -26,6 +26,7 @@ import {
   TeacherManagementPage,
 } from "./admin/AdminPages";
 import { FaceCapturePrototype } from "./admin/FaceCapturePrototype";
+import { BiometricEnrollmentsPage } from "./admin/BiometricEnrollmentsPage";
 import { AttendanceSettingsPage, ProjectorPage, StudentScanPage, TeacherSessionDetailPage, TeacherSessionsPage } from "./app/AttendancePages";
 
 function RequireAuth() {
@@ -136,6 +137,14 @@ export default function App() {
             element={
               <RequireRole role="ADMIN">
                 <TeacherAssignmentsPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="/admin/face-enrollments"
+            element={
+              <RequireRole role="ADMIN">
+                <BiometricEnrollmentsPage />
               </RequireRole>
             }
           />
