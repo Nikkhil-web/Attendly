@@ -38,6 +38,48 @@ enum EnrollmentStatus {
   TRANSFERRED
 }
 
+enum FaceProfileStatus {
+  PENDING
+  ACTIVE
+  FAILED
+  REVOKED
+}
+
+enum FaceTemplateStatus {
+  PENDING
+  ACTIVE
+  REVOKED
+}
+
+enum EnrollmentAttemptOutcome {
+  SUCCEEDED
+  FAILED
+}
+
+enum EnrollmentFailureCode {
+  CAMERA_DENIED
+  NO_FACE
+  MULTIPLE_FACES
+  LOW_LIGHT
+  FACE_QUALITY
+  LIVENESS_FAILED
+  MODEL_ERROR
+  DUPLICATE_FACE
+  CONSENT_MISSING
+  STUDENT_INELIGIBLE
+  OPERATOR_ABORTED
+  UNKNOWN
+}
+
+enum BiometricAuditAction {
+  ENROLLMENT_SUCCEEDED
+  ENROLLMENT_FAILED
+  TEMPLATE_ACCESSED
+  REENROLLMENT_STARTED
+  TEMPLATE_DELETED
+  CONSENT_WITHDRAWN
+}
+
 model User {
   id                  String               @id @default(cuid())
   email               String
@@ -57,6 +99,10 @@ model User {
   teacherProfile      TeacherProfile?
   studentProfile      StudentProfile?
   parentProfile       ParentProfile?
+  biometricConsentsCaptured ConsentRecord[] @relation("ConsentCapturedBy")
+  biometricConsentsGiven    ConsentRecord[] @relation("ConsentGivenBy")
+  faceProfilesEnrolled      FaceProfile[] @relation("FaceProfileEnrolledBy")
+  enrollmentAttempts        EnrollmentAttempt[] @relation("EnrollmentAttemptOperator")
 
   @@index([status, role])
 }
@@ -71,6 +117,7 @@ model Institution {
   departments   Department[]
   academicYears AcademicYear[]
   holidays      Holiday[]
+  schedules     ClassSchedule[]
 }
 
 model Department {
@@ -150,6 +197,7 @@ model Class {
   offerings    ClassSubject[]
   assignments  TeacherAssignment[]
   enrollments  Enrollment[]
+  schedules    ClassSchedule[]
 
   @@unique([departmentId, name])
   @@index([departmentId, isActive])
@@ -169,6 +217,7 @@ model Section {
   offerings      ClassSubject[]
   assignments    TeacherAssignment[]
   enrollments    Enrollment[]
+  schedules      ClassSchedule[]
 
   @@unique([classId, name, academicYearId])
   @@index([classId, academicYearId, isActive])
@@ -195,9 +244,31 @@ model ClassSubject {
   section     Section?            @relation(fields: [sectionId], references: [id], onDelete: Restrict)
   subject     Subject             @relation(fields: [subjectId], references: [id], onDelete: Restrict)
   assignments TeacherAssignment[]
+  schedules   ClassSchedule[]
 
   @@index([classId, subjectId])
   @@index([sectionId])
+}
+
+model ClassSchedule {
+  id             String       @id @default(cuid())
+  institutionId  String
+  classId        String
+  sectionId      String
+  classSubjectId String
+  dayOfWeek      Int
+  startsAt       String
+  endsAt         String
+  room           String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  institution    Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+  class          Class        @relation(fields: [classId], references: [id], onDelete: Restrict)
+  section        Section      @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+  classSubject   ClassSubject @relation(fields: [classSubjectId], references: [id], onDelete: Restrict)
+
+  @@index([classId, sectionId, dayOfWeek, startsAt])
+  @@index([classSubjectId])
 }
 
 model TeacherProfile {
@@ -258,6 +329,9 @@ model StudentProfile {
   department       Department?         @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   enrollments      Enrollment[]
   parentLinks      ParentStudentLink[]
+  biometricConsents ConsentRecord[]
+  faceProfile       FaceProfile?
+  enrollmentAttempts EnrollmentAttempt[]
 
   @@index([departmentId, enrollmentStatus])
   @@index([lastName, firstName])
@@ -273,6 +347,7 @@ model ParentProfile {
   updatedAt  DateTime            @updatedAt
   user       User                @relation(fields: [userId], references: [id], onDelete: Restrict)
   childLinks ParentStudentLink[]
+  biometricConsents ConsentRecord[] @relation("ConsentGuardian")
 
   @@index([lastName, firstName])
 }
@@ -385,4 +460,118 @@ model AuthAuditEvent {
   @@index([userId, occurredAt])
   @@index([action, occurredAt])
   @@index([emailNormalized, occurredAt])
+}
+
+model ConsentRecord {
+  id                      String          @id @default(cuid())
+  studentProfileId        String
+  consentingUserId        String?
+  consentingName          String
+  consentingRelationship  String
+  guardianParentId        String?
+  consentVersion          String
+  consentedAt             DateTime        @default(now())
+  capturedByUserId        String
+  ipAddress               String?
+  userAgent               String?
+  withdrawnAt             DateTime?
+  withdrawalReasonCode    String?
+  createdAt               DateTime        @default(now())
+  student                 StudentProfile  @relation(fields: [studentProfileId], references: [id], onDelete: Cascade)
+  consentingUser          User?           @relation("ConsentGivenBy", fields: [consentingUserId], references: [id], onDelete: SetNull)
+  guardian                ParentProfile?  @relation("ConsentGuardian", fields: [guardianParentId], references: [id], onDelete: SetNull)
+  capturedBy              User            @relation("ConsentCapturedBy", fields: [capturedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([studentProfileId, consentedAt])
+  @@index([studentProfileId, consentVersion, withdrawnAt])
+  @@index([capturedByUserId, consentedAt])
+}
+
+model FaceProfile {
+  id                  String            @id @default(cuid())
+  studentProfileId    String            @unique
+  status              FaceProfileStatus @default(PENDING)
+  templateVersion     Int               @default(0)
+  qualityScore        Decimal?          @db.Decimal(5, 4)
+  qualityPolicyVersion String?
+  enrolledAt          DateTime?
+  enrolledByUserId    String?
+  revokedAt           DateTime?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  student             StudentProfile    @relation(fields: [studentProfileId], references: [id], onDelete: Cascade)
+  enrolledBy          User?             @relation("FaceProfileEnrolledBy", fields: [enrolledByUserId], references: [id], onDelete: SetNull)
+  templates           FaceTemplate[]
+  attempts            EnrollmentAttempt[]
+
+  @@index([status, updatedAt])
+}
+
+model FaceTemplate {
+  id                   String             @id @default(cuid())
+  faceProfileId        String
+  version              Int
+  status               FaceTemplateStatus @default(PENDING)
+  formatVersion        Int
+  algorithmId          String
+  modelVersion         String
+  dimension            Int
+  encoding             String
+  normalization        String
+  qualityPolicyVersion String
+  encryptedPayload     Bytes
+  encryptionAlgorithm  String
+  nonce                Bytes
+  authenticationTag    Bytes
+  wrappedDataKey       Bytes
+  keyReference         String
+  createdAt            DateTime           @default(now())
+  rotatedAt            DateTime?
+  revokedAt            DateTime?
+  faceProfile          FaceProfile        @relation(fields: [faceProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([faceProfileId, version])
+  @@index([faceProfileId, status])
+  @@index([algorithmId, modelVersion])
+}
+
+model EnrollmentAttempt {
+  id                    String                   @id @default(cuid())
+  studentProfileId      String
+  faceProfileId         String?
+  operatorUserId        String
+  outcome               EnrollmentAttemptOutcome
+  failureCode           EnrollmentFailureCode?
+  qualityPolicyVersion  String?
+  requestId             String?                  @unique
+  ipAddress             String?
+  userAgent             String?
+  startedAt             DateTime                 @default(now())
+  completedAt           DateTime?
+  student               StudentProfile           @relation(fields: [studentProfileId], references: [id], onDelete: Cascade)
+  faceProfile           FaceProfile?             @relation(fields: [faceProfileId], references: [id], onDelete: SetNull)
+  operator              User                     @relation("EnrollmentAttemptOperator", fields: [operatorUserId], references: [id], onDelete: Restrict)
+
+  @@index([studentProfileId, startedAt])
+  @@index([faceProfileId, startedAt])
+  @@index([operatorUserId, startedAt])
+  @@index([outcome, startedAt])
+}
+
+model BiometricAuditEvent {
+  id                 String              @id @default(cuid())
+  action             BiometricAuditAction
+  actorUserId        String?
+  studentProfileId   String?
+  faceProfileId      String?
+  faceTemplateId     String?
+  enrollmentAttemptId String?
+  reasonCode         String?
+  requestId          String?
+  ipAddress          String?
+  userAgent          String?
+  occurredAt         DateTime            @default(now())
+  @@index([studentProfileId, occurredAt])
+  @@index([action, occurredAt])
+  @@index([actorUserId, occurredAt])
 }

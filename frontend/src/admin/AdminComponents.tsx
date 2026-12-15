@@ -19,6 +19,7 @@ export function AdminNav() {
       <NavLink to="/admin/users/teachers">Users</NavLink>
       <NavLink to="/admin/academics">Academics</NavLink>
       <NavLink to="/admin/assignments">Teacher assignments</NavLink>
+      <NavLink to="/admin/face-prototype">Face prototype</NavLink>
       <NavLink to="/admin/attendance">Attendance</NavLink>
     </nav>
   );

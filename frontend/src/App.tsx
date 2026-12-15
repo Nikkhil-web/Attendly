@@ -25,6 +25,7 @@ import {
   TeacherAssignmentsPage,
   TeacherManagementPage,
 } from "./admin/AdminPages";
+import { FaceCapturePrototype } from "./admin/FaceCapturePrototype";
 
 function RequireAuth() {
   const { user, isLoading } = useAuth();
@@ -134,6 +135,14 @@ export default function App() {
             element={
               <RequireRole role="ADMIN">
                 <TeacherAssignmentsPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="/admin/face-prototype"
+            element={
+              <RequireRole role="ADMIN">
+                <FaceCapturePrototype />
               </RequireRole>
             }
           />

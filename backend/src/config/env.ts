@@ -24,6 +24,8 @@ const envSchema = z.object({
   MAIL_FROM: z.string().email().default('no-reply@attendly.local'),
   BOOTSTRAP_ADMIN_EMAIL: z.string().email().optional(),
   BOOTSTRAP_ADMIN_PASSWORD: z.string().min(12).optional(),
+  BIOMETRIC_ENROLLMENT_ENABLED: z.enum(['true', 'false']).default('false'),
+  BIOMETRIC_DEV_KEK_BASE64: z.string().optional(),
 }).superRefine((value, context) => {
   if (value.NODE_ENV === 'production' && value.ACCESS_TOKEN_SECRET === 'development-only-change-this-secret-32chars') {
     context.addIssue({ code: 'custom', path: ['ACCESS_TOKEN_SECRET'], message: 'Must be configured in production' });
@@ -36,6 +38,18 @@ const envSchema = z.object({
   }
   if (value.NODE_ENV === 'production' && value.SMTP_HOST === '127.0.0.1') {
     context.addIssue({ code: 'custom', path: ['SMTP_HOST'], message: 'Must be configured in production' });
+  }
+  if (value.BIOMETRIC_ENROLLMENT_ENABLED === 'true' && !value.BIOMETRIC_DEV_KEK_BASE64) {
+    context.addIssue({ code: 'custom', path: ['BIOMETRIC_DEV_KEK_BASE64'], message: 'A deployment-managed KMS/HSM provider must be configured before enabling biometric enrollment' });
+  }
+  if (value.NODE_ENV === 'production' && value.BIOMETRIC_ENROLLMENT_ENABLED === 'true') {
+    context.addIssue({ code: 'custom', path: ['BIOMETRIC_ENROLLMENT_ENABLED'], message: 'Production enrollment remains disabled until a KMS/HSM key provider is implemented and approved' });
+  }
+  if (value.BIOMETRIC_DEV_KEK_BASE64) {
+    const key = Buffer.from(value.BIOMETRIC_DEV_KEK_BASE64, 'base64');
+    if (key.length !== 32 || key.toString('base64') !== value.BIOMETRIC_DEV_KEK_BASE64) {
+      context.addIssue({ code: 'custom', path: ['BIOMETRIC_DEV_KEK_BASE64'], message: 'Must be a base64-encoded 32-byte development key' });
+    }
   }
 });
 

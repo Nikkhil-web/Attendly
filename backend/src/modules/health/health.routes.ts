@@ -13,6 +13,6 @@ healthRouter.get('/ready', async (_req, res, next) => {
     await prisma.$queryRaw`SELECT 1`;
     res.json({ success: true, data: { status: 'ready', checks: { database: 'ok' } }, meta: { requestId: res.locals.requestId } });
   } catch (error) {
-    next(new ServiceUnavailableError('Database readiness check failed', 'DATABASE_UNAVAILABLE'));
+    next(new ServiceUnavailableError('Database is unavailable; check DATABASE_URL and start the configured PostgreSQL service.', 'DATABASE_UNAVAILABLE'));
   }
 });

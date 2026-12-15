@@ -26,6 +26,7 @@ const permissions: Record<string, string[]> = {
     "institution.manage",
     "attendance.manage",
     "biometrics.manage",
+    "biometrics.enrollment.manage",
     "security.manage",
     "reports.read",
   ],

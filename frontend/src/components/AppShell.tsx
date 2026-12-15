@@ -69,6 +69,16 @@ export function AppShell() {
               </NavLink>
             </>
           )}
+          {user?.role === "ADMIN" && (
+            <NavLink
+              to="/admin/face-prototype"
+              className={({ isActive }) =>
+                `nav-link${isActive ? " active" : ""}`
+              }
+            >
+              <span aria-hidden="true">◉</span>Face prototype
+            </NavLink>
+          )}
           <NavLink
             to="/change-password"
             className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}

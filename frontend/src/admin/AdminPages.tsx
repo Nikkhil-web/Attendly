@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Navigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
+import { apiRequest } from "../lib/api";
 import { Button, EmptyState, FormField, Input, Toast } from "../components/ui";
 import {
   AdminListState,
@@ -940,7 +941,7 @@ function StudentProfileDrawer({
           <h3>Face enrollment</h3>
           <p>
             <StatusBadge value="DEFERRED" />{" "}
-            <span className="admin-muted">Face enrollment status will be available in Phase 4.</span>
+            <span className="admin-muted">Capture guidance is in evaluation; enrollment and template storage are disabled.</span>
           </p>
         </section>
       </aside>
@@ -1227,6 +1228,7 @@ export function AcademicManagementPage() {
     { key: "departments", label: "Departments", path: "departments" },
     { key: "years", label: "Academic years", path: "academic-years" },
     { key: "terms", label: "Terms", path: "terms" },
+    { key: "schedules", label: "Schedules", path: "class-schedules" },
   ];
   const current = tabs.find((item) => item.key === tab)!;
   const query = useQuery({
@@ -1245,6 +1247,17 @@ export function AcademicManagementPage() {
   const classes = useApiOptions<ClassRecord>("classes", "classes");
   const sections = useApiOptions<Section>("sections", "sections");
   const subjects = useApiOptions<Subject>("subjects", "subjects");
+  const offeringsQuery = useQuery({
+    queryKey: ["admin", "schedule-offerings"],
+    queryFn: () => list<Offering>("class-subjects", { pageSize: 100 }),
+    retry: false,
+  });
+  const [scheduleSectionId, setScheduleSectionId] = useState("");
+  const scheduleQuery = useQuery({
+    queryKey: ["admin", "class-schedules", scheduleSectionId],
+    queryFn: () => list<Record<string, any>>("class-schedules", { pageSize: 100, sectionId: scheduleSectionId || undefined }),
+    retry: false,
+  });
   const locationPage = usePageChange();
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1292,7 +1305,7 @@ export function AcademicManagementPage() {
           endsOn: new Date(String(value.endsOn)).toISOString(),
           isCurrent: value.isCurrent === "on",
         });
-    else
+    else if (tab === "terms")
       operation = () =>
         create("terms", {
           academicYearId: value.academicYearId,
@@ -1300,6 +1313,17 @@ export function AcademicManagementPage() {
           startsOn: new Date(String(value.startsOn)).toISOString(),
           endsOn: new Date(String(value.endsOn)).toISOString(),
         });
+    else
+      operation = () => create("class-schedules", {
+        institutionId: value.institutionId,
+        classId: value.classId,
+        sectionId: value.sectionId,
+        classSubjectId: value.classSubjectId,
+        dayOfWeek: Number(value.dayOfWeek),
+        startsAt: value.startsAt,
+        endsAt: value.endsAt,
+        room: value.room || null,
+      });
     const ok = await mutation.run(
       operation,
       `${current.label.slice(0, -1) || current.label} created.`,
@@ -1346,6 +1370,15 @@ export function AcademicManagementPage() {
           </button>
         ))}
       </div>
+      {tab === "schedules" && (
+        <label className="admin-filter">
+          <span>Filter by section</span>
+          <select className="ui-input" value={scheduleSectionId} onChange={(event) => setScheduleSectionId(event.target.value)}>
+            <option value="">All sections</option>
+            {(sections.data ?? []).map((section) => <option key={section.id} value={section.id}>{classes.data?.find((item) => item.id === section.classId)?.name ?? "Class"} · {section.name}</option>)}
+          </select>
+        </label>
+      )}
       {mutation.error && <Toast variant="error">{mutation.error}</Toast>}
       {mutation.success && <Toast variant="success">{mutation.success}</Toast>}
       <AdminListToolbar
@@ -1371,7 +1404,16 @@ export function AcademicManagementPage() {
           error={query.error}
           onRetry={() => void query.refetch()}
         />
-        {query.data && (
+        {tab === "schedules" && scheduleQuery.data ? (
+          <AdminTable label="Class schedules" rows={scheduleQuery.data.data} rowKey={(row) => row.id} emptyTitle="No class periods scheduled" columns={[
+            { key: "day", title: "Day", render: (row) => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][row.dayOfWeek] },
+            { key: "time", title: "Time", render: (row) => `${row.startsAt}–${row.endsAt}` },
+            { key: "class", title: "Class / section", render: (row) => `${row.class.name} · ${row.section.name}` },
+            { key: "subject", title: "Subject", render: (row) => row.classSubject.subject.name },
+            { key: "room", title: "Room", render: (row) => row.room ?? "—" },
+            { key: "actions", title: "Actions", render: (row) => <button className="admin-danger-link" onClick={() => void mutation.run(() => apiRequest(`/admin/class-schedules/${encodeURIComponent(row.id)}`, { method: "DELETE" }), "Schedule removed.")}>Remove</button> },
+          ]} />
+        ) : tab !== "schedules" && query.data && (
           <>
             <AdminTable
               label={current.label}
@@ -1455,7 +1497,7 @@ export function AcademicManagementPage() {
           onClose={() => setOpen(false)}
         >
           <form onSubmit={save}>
-            {(tab === "classes" ||
+            {(tab === "classes" || tab === "schedules" ||
               tab === "departments" ||
               tab === "years") && (
               <FieldSelect
@@ -1687,6 +1729,17 @@ export function AcademicManagementPage() {
                     <Input id="term-end" name="endsOn" type="date" required />
                   </FormField>
                 </div>
+              </>
+            )}
+            {tab === "schedules" && (
+              <>
+                <input type="hidden" name="institutionId" value="demo-attendly-institution" />
+                <FieldSelect id="schedule-class" name="classId" label="Class" value="" onChange={() => undefined} options={(classes.data ?? []).map((record) => ({ id: record.id, label: record.name }))} placeholder="Select class" />
+                <FieldSelect id="schedule-section" name="sectionId" label="Section" value="" onChange={() => undefined} options={(sections.data ?? []).map((record) => ({ id: record.id, label: `${classes.data?.find((item) => item.id === record.classId)?.name ?? "Class"} · ${record.name}` }))} placeholder="Select section" />
+                <FieldSelect id="schedule-offering" name="classSubjectId" label="Subject offering" value="" onChange={() => undefined} options={(offeringsQuery.data?.data ?? []).filter((item) => item.sectionId).map((record) => ({ id: record.id, label: `${record.class.name} · ${record.section?.name} · ${record.subject.name}` }))} placeholder="Select class subject" />
+                <FieldSelect id="schedule-day" name="dayOfWeek" label="Day" value="" onChange={() => undefined} options={["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((label, index) => ({ id: String(index), label }))} placeholder="Select day" />
+                <div className="admin-form-grid"><FormField label="Starts at" htmlFor="schedule-start"><Input id="schedule-start" name="startsAt" type="time" required /></FormField><FormField label="Ends at" htmlFor="schedule-end"><Input id="schedule-end" name="endsAt" type="time" required /></FormField></div>
+                <FormField label="Room (optional)" htmlFor="schedule-room"><Input id="schedule-room" name="room" /></FormField>
               </>
             )}
             {mutation.error && <Toast variant="error">{mutation.error}</Toast>}

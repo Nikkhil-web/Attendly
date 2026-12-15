@@ -90,7 +90,12 @@ authRouter.post('/login', requireTrustedOrigin, loginLimiter, async (req, res, n
     await prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: 0, lockedUntil: null, lastLoginAt: new Date() } });
     await auditLogin(emailNormalized, true, req, undefined, user.id);
     return respondWithSession(res, user, await createSession(user.id, req));
-  } catch (error) { return next(error); }
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && typeof error.code === 'string' && error.code.startsWith('P')) {
+      logger.error({ err: error, requestId: res.locals.requestId }, 'Login database query failed');
+    }
+    return next(error);
+  }
 });
 
 authRouter.post('/refresh', requireTrustedOrigin, async (req, res, next) => {

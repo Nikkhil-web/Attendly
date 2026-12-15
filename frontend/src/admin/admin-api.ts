@@ -129,6 +129,7 @@ export interface ListParams {
   accountStatus?: Account["status"];
   departmentId?: string;
   classId?: string;
+  sectionId?: string;
   academicYearId?: string;
 }
 

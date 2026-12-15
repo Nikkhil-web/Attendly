@@ -291,6 +291,16 @@ const offeringInput = z.object({
   sectionId: z.string().min(1).nullable().optional(),
   subjectId: z.string().min(1),
 });
+const scheduleInput = z.object({
+  institutionId: z.string().min(1),
+  classId: z.string().min(1),
+  sectionId: z.string().min(1),
+  classSubjectId: z.string().min(1),
+  dayOfWeek: z.number().int().min(0).max(6),
+  startsAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  endsAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  room: z.string().trim().max(80).nullable().optional(),
+}).refine((value) => value.startsAt < value.endsAt, "End time must be after start time");
 const assignmentInput = z.object({
   teacherId: z.string().min(1),
   classSubjectId: z.string().min(1),
@@ -712,6 +722,75 @@ adminRouter.delete(
     return res.json({ success: true, data: { id, deleted: true } });
   }),
 );
+
+adminRouter.get("/class-schedules", handle(async (req, res) => {
+  const query = pageQuery.parse(req.query);
+  const where: Prisma.ClassScheduleWhereInput = {
+    ...(query.classId ? { classId: query.classId } : {}),
+    ...(typeof req.query.sectionId === "string" ? { sectionId: req.query.sectionId } : {}),
+  };
+  const [data, total] = await Promise.all([
+    prisma.classSchedule.findMany({ where, ...pageWindow(query), orderBy: [{ dayOfWeek: "asc" }, { startsAt: "asc" }], include: { class: true, section: true, classSubject: { include: { subject: true } } } }),
+    prisma.classSchedule.count({ where }),
+  ]);
+  return res.json(listResponse(data, total, query.page, query.pageSize));
+}));
+adminRouter.post("/class-schedules", requireTrustedOrigin, handle(async (req, res) => {
+  const input = body(scheduleInput, req);
+  const [section, offering] = await Promise.all([
+    prisma.section.findUnique({ where: { id: input.sectionId } }),
+    prisma.classSubject.findUnique({ where: { id: input.classSubjectId } }),
+  ]);
+  if (!section || section.classId !== input.classId || !offering || offering.classId !== input.classId || (offering.sectionId && offering.sectionId !== input.sectionId)) fail("Schedule must match an existing class section and subject offering");
+  const conflict = await prisma.classSchedule.findFirst({ where: { sectionId: input.sectionId, dayOfWeek: input.dayOfWeek, startsAt: { lt: input.endsAt }, endsAt: { gt: input.startsAt } } });
+  if (conflict) fail("This schedule overlaps another class period", 409, "SCHEDULE_CONFLICT");
+  const result = await prisma.$transaction(async (tx) => {
+    const after = await tx.classSchedule.create({ data: { ...input, room: input.room ?? null }, include: { class: true, section: true, classSubject: { include: { subject: true } } } });
+    await audit(tx, req, "create", "ClassSchedule", after.id, { after });
+    return after;
+  });
+  return res.status(201).json({ success: true, data: result });
+}));
+adminRouter.delete("/class-schedules/:id", requireTrustedOrigin, handle(async (req, res) => {
+  const { id } = params(req);
+  await prisma.$transaction(async (tx) => {
+    const before = await tx.classSchedule.findUnique({ where: { id } });
+    if (!before) fail("Record not found", 404, "NOT_FOUND");
+    await tx.classSchedule.delete({ where: { id } });
+    await audit(tx, req, "delete", "ClassSchedule", id, { before });
+  });
+  return res.json({ success: true, data: { id, deleted: true } });
+}));
+
+// Read only role workspaces. Every identity filter comes from the authenticated user.
+adminRouter.get("/workspace/teacher", authorize("TEACHER"), handle(async (req, res) => {
+  const profile = await prisma.teacherProfile.findUnique({ where: { userId: req.auth!.id } });
+  const assignments = profile ? await prisma.teacherAssignment.findMany({
+    where: { teacherId: profile.id, isActive: true, academicYear: { isCurrent: true } },
+    orderBy: [{ class: { level: "asc" } }, { section: { name: "asc" } }],
+    include: { class: true, section: true, subject: true, academicYear: true },
+  }) : [];
+  return res.json({ success: true, data: { assignments } });
+}));
+adminRouter.get("/workspace/student", authorize("STUDENT"), handle(async (req, res) => {
+  const profile = await prisma.studentProfile.findUnique({ where: { userId: req.auth!.id }, include: {
+    enrollments: { where: { status: "ACTIVE", academicYear: { isCurrent: true } }, include: { class: true, section: true, academicYear: true } },
+    parentLinks: { include: { parent: { include: { user: { select: { email: true, status: true } } } } } },
+  } });
+  if (!profile) return res.json({ success: true, data: { student: null } });
+  const enrollment = profile.enrollments[0];
+  const schedule = enrollment ? await prisma.classSchedule.findMany({ where: { sectionId: enrollment.sectionId }, orderBy: [{ dayOfWeek: "asc" }, { startsAt: "asc" }], include: { classSubject: { include: { subject: true } } } }) : [];
+  return res.json({ success: true, data: { student: { studentId: profile.studentId, firstName: profile.firstName, lastName: profile.lastName, enrollment, guardians: profile.parentLinks.map(({ relationship, isPrimaryContact, parent }) => ({ relationship, isPrimaryContact, firstName: parent.firstName, lastName: parent.lastName, email: parent.user.email })) }, schedule } });
+}));
+adminRouter.get("/workspace/parent", authorize("PARENT"), handle(async (req, res) => {
+  const profile = await prisma.parentProfile.findUnique({ where: { userId: req.auth!.id }, include: { childLinks: { include: { student: { include: { user: { select: { status: true } }, enrollments: { where: { status: "ACTIVE", academicYear: { isCurrent: true } }, include: { class: true, section: true, academicYear: true } } } } } } } });
+  const children = await Promise.all((profile?.childLinks ?? []).map(async ({ relationship, isPrimaryContact, student }) => {
+    const enrollment = student.enrollments[0];
+    const schedule = enrollment ? await prisma.classSchedule.findMany({ where: { sectionId: enrollment.sectionId }, orderBy: [{ dayOfWeek: "asc" }, { startsAt: "asc" }], include: { classSubject: { include: { subject: true } } } }) : [];
+    return { studentId: student.studentId, firstName: student.firstName, lastName: student.lastName, accountStatus: student.user.status, relationship, isPrimaryContact, enrollment, schedule };
+  }));
+  return res.json({ success: true, data: { children } });
+}));
 
 adminRouter.get(
   "/teacher-assignments",
