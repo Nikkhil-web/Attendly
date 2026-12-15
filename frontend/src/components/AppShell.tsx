@@ -67,8 +67,11 @@ export function AppShell() {
               >
                 <span aria-hidden="true">↔</span>Assignments
               </NavLink>
+              <NavLink to="/admin/attendance" className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}><span aria-hidden="true">◷</span>Attendance settings</NavLink>
             </>
           )}
+          {user?.role === "TEACHER" && <NavLink to="/teacher/sessions" className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}><span aria-hidden="true">◷</span>Sessions</NavLink>}
+          {user?.role === "STUDENT" && <NavLink to="/student/scan" className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}><span aria-hidden="true">▦</span>Scan attendance</NavLink>}
           {user?.role === "ADMIN" && (
             <NavLink
               to="/admin/face-prototype"

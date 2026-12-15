@@ -60,3 +60,19 @@ if (!result.success) {
 
 export const env = result.data;
 export const corsOrigins = env.FRONTEND_ORIGIN.split(',').map((origin) => origin.trim());
+
+export function isTrustedOrigin(origin: string) {
+  if (corsOrigins.includes(origin)) return true;
+  if (env.NODE_ENV !== 'development') return false;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'http:' || parsed.port !== '5173') return false;
+    const octets = parsed.hostname.split('.').map(Number);
+    if (octets.length !== 4 || octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+    return octets[0] === 10 ||
+      (octets[0] === 172 && octets[1]! >= 16 && octets[1]! <= 31) ||
+      (octets[0] === 192 && octets[1] === 168);
+  } catch {
+    return false;
+  }
+}

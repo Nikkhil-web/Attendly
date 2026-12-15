@@ -1,7 +1,7 @@
 import type { Request, RequestHandler } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { AppError } from '../lib/errors.js';
-import { corsOrigins } from '../config/env.js';
+import { isTrustedOrigin } from '../config/env.js';
 import { verifyAccessToken } from '../modules/auth/access-token.js';
 import type { AccountStatus, UserRole } from '@prisma/client';
 
@@ -66,7 +66,7 @@ export const authenticate = createAuthenticate();
 /** SameSite is the primary cookie CSRF defense; reject browser requests from any supplied untrusted Origin too. */
 export const requireTrustedOrigin: RequestHandler = (req, _res, next) => {
   const origin = req.get('origin');
-  if (origin && !corsOrigins.includes(origin)) {
+  if (origin && !isTrustedOrigin(origin)) {
     return next(new AppError('Request origin is not allowed', 403, 'ORIGIN_NOT_ALLOWED'));
   }
   return next();

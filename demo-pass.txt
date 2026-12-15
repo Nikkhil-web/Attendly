@@ -1,1 +1,8 @@
 admin@attendly.local 
+teacher@attendly.local 
+student@attendly.local
+parent@attendly.local 
+
+
+same password : 
+AttendlyDemo2026!

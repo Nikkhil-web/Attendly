@@ -103,6 +103,9 @@ model User {
   biometricConsentsGiven    ConsentRecord[] @relation("ConsentGivenBy")
   faceProfilesEnrolled      FaceProfile[] @relation("FaceProfileEnrolledBy")
   enrollmentAttempts        EnrollmentAttempt[] @relation("EnrollmentAttemptOperator")
+  startedAttendanceSessions AttendanceSession[] @relation("SessionStarter")
+  attendanceChanges         SessionAuditEvent[]
+  scanFailures              AttendanceScanFailure[]
 
   @@index([status, role])
 }
@@ -198,6 +201,7 @@ model Class {
   assignments  TeacherAssignment[]
   enrollments  Enrollment[]
   schedules    ClassSchedule[]
+  attendanceSessions AttendanceSession[]
 
   @@unique([departmentId, name])
   @@index([departmentId, isActive])
@@ -218,6 +222,7 @@ model Section {
   assignments    TeacherAssignment[]
   enrollments    Enrollment[]
   schedules      ClassSchedule[]
+  attendanceSessions AttendanceSession[]
 
   @@unique([classId, name, academicYearId])
   @@index([classId, academicYearId, isActive])
@@ -245,6 +250,7 @@ model ClassSubject {
   subject     Subject             @relation(fields: [subjectId], references: [id], onDelete: Restrict)
   assignments TeacherAssignment[]
   schedules   ClassSchedule[]
+  attendanceSessions AttendanceSession[]
 
   @@index([classId, subjectId])
   @@index([sectionId])
@@ -332,6 +338,8 @@ model StudentProfile {
   biometricConsents ConsentRecord[]
   faceProfile       FaceProfile?
   enrollmentAttempts EnrollmentAttempt[]
+  attendanceChecks AttendanceCheck[]
+  verificationTickets VerificationTicket[]
 
   @@index([departmentId, enrollmentStatus])
   @@index([lastName, firstName])
@@ -574,4 +582,97 @@ model BiometricAuditEvent {
   @@index([studentProfileId, occurredAt])
   @@index([action, occurredAt])
   @@index([actorUserId, occurredAt])
+}
+
+enum AttendanceSessionStatus {
+  SCHEDULED
+  ACTIVE
+  PAUSED
+  ENDED
+}
+enum AttendanceCheckStatus {
+  PENDING
+  PRESENT
+  LATE
+  ABSENT
+}
+model AttendanceSession {
+  id String @id @default(cuid())
+  classId String
+  sectionId String
+  classSubjectId String
+  teacherUserId String
+  startsAt DateTime
+  endsAt DateTime
+  status AttendanceSessionStatus @default(SCHEDULED)
+  qrTokenHash String?
+  qrExpiresAt DateTime?
+  demoCode String @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  classroom Class @relation(fields: [classId], references: [id], onDelete: Restrict)
+  section Section @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+  classSubject ClassSubject @relation(fields: [classSubjectId], references: [id], onDelete: Restrict)
+  teacher User @relation("SessionStarter", fields: [teacherUserId], references: [id], onDelete: Restrict)
+  checks AttendanceCheck[]
+  tickets VerificationTicket[]
+  audits SessionAuditEvent[]
+  scanFailures AttendanceScanFailure[]
+  @@index([teacherUserId, startsAt])
+  @@index([classId, sectionId, startsAt, endsAt])
+  @@index([status, endsAt])
+}
+model AttendanceCheck {
+  id String @id @default(cuid())
+  sessionId String
+  studentId String
+  status AttendanceCheckStatus @default(PENDING)
+  scannedAt DateTime?
+  checkedAt DateTime?
+  session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  @@unique([sessionId, studentId])
+  @@index([studentId, status])
+}
+model VerificationTicket {
+  id String @id @default(cuid())
+  sessionId String
+  studentId String
+  tokenHash String @unique
+  expiresAt DateTime
+  usedAt DateTime?
+  createdAt DateTime @default(now())
+  session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  @@index([sessionId, studentId, expiresAt])
+}
+model SessionAuditEvent {
+  id String @id @default(cuid())
+  sessionId String
+  actorUserId String
+  action String
+  details Json?
+  occurredAt DateTime @default(now())
+  session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  actor User @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+  @@index([sessionId, occurredAt])
+}
+model AttendanceScanFailure {
+  id String @id @default(cuid())
+  actorUserId String
+  sessionId String?
+  reasonCode String
+  occurredAt DateTime @default(now())
+  actor User @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+  session AttendanceSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@index([sessionId, occurredAt])
+  @@index([occurredAt])
+}
+model AttendanceSettings {
+  id String @id @default("default")
+  qrExpirySeconds Int @default(30)
+  scanWindowSeconds Int @default(900)
+  lateCutoffMinutes Int @default(10)
+  faceCheckRequired Boolean @default(true)
+  updatedAt DateTime @updatedAt
 }

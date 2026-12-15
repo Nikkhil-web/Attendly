@@ -173,7 +173,11 @@ async function deactivate(
   return updated;
 }
 
-adminRouter.use(...adminOnly);
+adminRouter.use((req, res, next) => {
+  // Role workspaces share the admin route prefix but have their own strict role checks below.
+  if (["/workspace/teacher", "/workspace/student", "/workspace/parent"].includes(req.path)) return adminOnly[0](req, res, next);
+  return adminOnly[0](req, res, (error?: unknown) => error ? next(error) : adminOnly[1](req, res, next));
+});
 
 const departmentInput = z.object({
   institutionId: z.string().min(1),

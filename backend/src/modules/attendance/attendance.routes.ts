@@ -1,0 +1,182 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { Router, type Request, type Response, type RequestHandler } from 'express';
+import { Prisma } from '@prisma/client';
+import { z } from 'zod';
+import { prisma } from '../../lib/prisma.js';
+import { AppError } from '../../lib/errors.js';
+import { authenticate, authorize, requireTrustedOrigin } from '../../middleware/auth.js';
+
+export const attendanceRouter = Router();
+const handle = (fn: (req: Request, res: Response) => Promise<unknown>): RequestHandler => (req, res, next) => { void fn(req, res).catch(next); };
+function fail(message: string, status = 400, code = 'VALIDATION_ERROR'): never { throw new AppError(message, status, code); }
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const token = () => randomBytes(24).toString('base64url');
+const settingsDefaults = { id: 'default', qrExpirySeconds: 30, scanWindowSeconds: 900, lateCutoffMinutes: 10, faceCheckRequired: true };
+async function settings() { return prisma.attendanceSettings.upsert({ where: { id: 'default' }, create: settingsDefaults, update: {} }); }
+async function teacherId(userId: string) { return (await prisma.teacherProfile.findUnique({ where: { userId }, select: { id: true } }))?.id; }
+async function ownedSession(id: string, userId: string) {
+  const row = await prisma.attendanceSession.findUnique({
+    where: { id },
+    include: {
+      classroom: true,
+      section: true,
+      classSubject: { include: { subject: true } },
+      checks: { include: { student: true }, orderBy: { student: { lastName: 'asc' } } },
+      audits: { include: { actor: { select: { email: true, role: true } } }, orderBy: { occurredAt: 'desc' }, take: 30 },
+      scanFailures: { include: { actor: { select: { email: true } } }, orderBy: { occurredAt: 'desc' }, take: 50 },
+    },
+  });
+  if (!row) fail('Session not found', 404, 'NOT_FOUND');
+  if (row.teacherUserId !== userId) fail('You do not have access to this session', 403, 'FORBIDDEN');
+  return row;
+}
+async function logAction(tx: Prisma.TransactionClient, sessionId: string, actorUserId: string, action: string, details?: object) {
+  await tx.sessionAuditEvent.create({ data: { sessionId, actorUserId, action, ...(details ? { details } : {}) } });
+}
+function responseSession(row: Awaited<ReturnType<typeof ownedSession>>) {
+  const counts = { present: 0, late: 0, pending: 0, absent: 0 };
+  for (const check of row.checks) counts[check.status.toLowerCase() as keyof typeof counts]++;
+  return { ...row, counts };
+}
+
+attendanceRouter.get('/teacher/assignments', authenticate, authorize('TEACHER'), handle(async (req, res) => {
+  const id = await teacherId(req.auth!.id);
+  const assignments = id ? await prisma.teacherAssignment.findMany({ where: { teacherId: id, isActive: true, academicYear: { isCurrent: true } }, include: { class: true, section: true, subject: true, classSubject: true, academicYear: true }, orderBy: [{ class: { level: 'asc' } }, { section: { name: 'asc' } }] }) : [];
+  return res.json({ success: true, data: { assignments, settings: await settings() } });
+}));
+
+attendanceRouter.get('/teacher/sessions', authenticate, authorize('TEACHER'), handle(async (req, res) => {
+  const rows = await prisma.attendanceSession.findMany({ where: { teacherUserId: req.auth!.id }, include: { classroom: true, section: true, classSubject: { include: { subject: true } }, checks: { select: { status: true } } }, orderBy: { startsAt: 'desc' } });
+  return res.json({ success: true, data: rows.map((row) => ({ ...row, counts: row.checks.reduce((a, c) => { a[c.status.toLowerCase() as keyof typeof a]++; return a; }, { present: 0, late: 0, pending: 0, absent: 0 }) })) });
+}));
+
+attendanceRouter.post('/teacher/sessions', authenticate, authorize('TEACHER'), requireTrustedOrigin, handle(async (req, res) => {
+  const input = z.object({ assignmentId: z.string().min(1), startsAt: z.coerce.date(), endsAt: z.coerce.date() }).parse(req.body);
+  if (input.endsAt <= input.startsAt) fail('End time must be after start time');
+  const tid = await teacherId(req.auth!.id);
+  const assignment = tid ? await prisma.teacherAssignment.findFirst({ where: { id: input.assignmentId, teacherId: tid, isActive: true, academicYear: { isCurrent: true }, class: { isActive: true }, section: { isActive: true }, subject: { isActive: true } } }) : null;
+  if (!assignment) fail('Choose a class and subject assigned to you', 403, 'ASSIGNMENT_REQUIRED');
+  const conflict = await prisma.attendanceSession.findFirst({ where: { classId: assignment.classId, sectionId: assignment.sectionId, startsAt: { lt: input.endsAt }, endsAt: { gt: input.startsAt }, status: { not: 'ENDED' } }, include: { classSubject: { include: { subject: true } } } });
+  if (conflict) fail(`This class already has an overlapping ${conflict.classSubject.subject.name} session`, 409, 'SESSION_CONFLICT');
+  const roster = await prisma.enrollment.findMany({ where: { classId: assignment.classId, sectionId: assignment.sectionId, academicYearId: assignment.academicYearId, status: 'ACTIVE', student: { enrollmentStatus: 'ACTIVE', user: { status: 'ACTIVE' } } }, select: { studentId: true } });
+  const demoCode = randomBytes(3).toString('hex').toUpperCase();
+  const row = await prisma.$transaction(async (tx) => {
+    const session = await tx.attendanceSession.create({ data: { classId: assignment.classId, sectionId: assignment.sectionId, classSubjectId: assignment.classSubjectId, teacherUserId: req.auth!.id, startsAt: input.startsAt, endsAt: input.endsAt, status: input.startsAt <= new Date() ? 'ACTIVE' : 'SCHEDULED', demoCode } });
+    await tx.attendanceCheck.createMany({ data: roster.map(({ studentId }) => ({ sessionId: session.id, studentId })) });
+    await logAction(tx, session.id, req.auth!.id, 'SESSION_CREATED', { rosterSize: roster.length });
+    if (session.status === 'ACTIVE') await logAction(tx, session.id, req.auth!.id, 'SESSION_STARTED');
+    return session;
+  });
+  const qrToken = row.status === 'ACTIVE' ? await rotateQr(row.id, req.auth!.id) : null;
+  return res.status(201).json({ success: true, data: { session: row, qrToken, settings: await settings() } });
+}));
+
+async function rotateQr(sessionId: string, actorUserId: string) {
+  const value = token(); const config = await settings(); const expiresAt = new Date(Date.now() + config.qrExpirySeconds * 1000);
+  await prisma.$transaction(async (tx) => { await tx.attendanceSession.update({ where: { id: sessionId }, data: { qrTokenHash: hash(value), qrExpiresAt: expiresAt } }); await logAction(tx, sessionId, actorUserId, 'QR_ROTATED', { expiresAt: expiresAt.toISOString() }); });
+  return value;
+}
+
+attendanceRouter.get('/teacher/sessions/:id', authenticate, authorize('TEACHER'), handle(async (req, res) => res.json({ success: true, data: responseSession(await ownedSession(String(req.params.id), req.auth!.id)) })));
+attendanceRouter.get('/teacher/sessions/:id/qr', authenticate, authorize('TEACHER'), handle(async (req, res) => {
+  const row = await ownedSession(String(req.params.id), req.auth!.id);
+  if (row.status !== 'ACTIVE') fail('QR codes are available while a session is active', 409, 'SESSION_NOT_ACTIVE');
+  const qrToken = await rotateQr(row.id, req.auth!.id);
+  res.json({ success: true, data: { qrToken, expiresAt: (await prisma.attendanceSession.findUniqueOrThrow({ where: { id: row.id }, select: { qrExpiresAt: true } })).qrExpiresAt } });
+}));
+attendanceRouter.post('/teacher/sessions/:id/actions', authenticate, authorize('TEACHER'), requireTrustedOrigin, handle(async (req, res) => {
+  const row = await ownedSession(String(req.params.id), req.auth!.id);
+  const input = z.discriminatedUnion('action', [z.object({ action: z.literal('start') }), z.object({ action: z.literal('pause') }), z.object({ action: z.literal('resume') }), z.object({ action: z.literal('extend'), minutes: z.number().int().min(1).max(180) }), z.object({ action: z.literal('end') })]).parse(req.body);
+  if (row.status === 'ENDED') fail('This session has ended', 409, 'SESSION_ENDED');
+  if (input.action === 'end') await closeStaleSessions(row.id);
+  await prisma.$transaction(async (tx) => {
+    const updated = input.action === 'extend' ? await tx.attendanceSession.update({ where: { id: row.id }, data: { endsAt: new Date(row.endsAt.getTime() + input.minutes * 60_000) } }) : await tx.attendanceSession.update({ where: { id: row.id }, data: { status: input.action === 'start' || input.action === 'resume' ? 'ACTIVE' : input.action === 'pause' ? 'PAUSED' : input.action === 'end' ? 'ENDED' : row.status, ...(input.action === 'end' ? { qrTokenHash: null, qrExpiresAt: null } : {}) } });
+    await logAction(tx, row.id, req.auth!.id, input.action === 'extend' ? 'SESSION_EXTENDED' : `SESSION_${input.action.toUpperCase()}`, input.action === 'extend' ? { minutes: input.minutes, endsAt: updated.endsAt.toISOString() } : undefined);
+    if (input.action === 'end') await tx.attendanceCheck.updateMany({ where: { sessionId: row.id, status: 'PENDING' }, data: { status: 'ABSENT' } });
+  });
+  const session = responseSession(await ownedSession(row.id, req.auth!.id));
+  res.json({ success: true, data: { session, qrToken: input.action === 'start' || input.action === 'resume' ? await rotateQr(row.id, req.auth!.id) : null } });
+}));
+
+export async function closeStaleSessions(onlyId?: string) {
+  const now = new Date(); const stale = await prisma.attendanceSession.findMany({ where: { ...(onlyId ? { id: onlyId } : {}), status: { in: ['ACTIVE', 'PAUSED', 'SCHEDULED'] }, endsAt: { lt: now } }, select: { id: true, teacherUserId: true } });
+  for (const row of stale) await prisma.$transaction(async (tx) => { await tx.attendanceCheck.updateMany({ where: { sessionId: row.id, status: 'PENDING' }, data: { status: 'ABSENT' } }); await tx.attendanceSession.update({ where: { id: row.id }, data: { status: 'ENDED', qrTokenHash: null, qrExpiresAt: null } }); await logAction(tx, row.id, row.teacherUserId, 'SESSION_AUTO_CLOSED'); });
+}
+attendanceRouter.post('/sessions/scan', authenticate, authorize('STUDENT'), requireTrustedOrigin, handle(async (req, res) => {
+  const input = z.object({ code: z.string().trim().min(4).max(128) }).safeParse(req.body);
+  if (!input.success) {
+    await prisma.attendanceScanFailure.create({ data: { actorUserId: req.auth!.id, reasonCode: 'INVALID_CODE' } });
+    fail('Enter a valid session QR value or demo code', 400, 'INVALID_CODE');
+  }
+  const { code } = input.data;
+  const student = await prisma.studentProfile.findUnique({ where: { userId: req.auth!.id }, select: { id: true, enrollmentStatus: true } });
+  if (!student || student.enrollmentStatus !== 'ACTIVE') {
+    await prisma.attendanceScanFailure.create({ data: { actorUserId: req.auth!.id, reasonCode: 'STUDENT_INACTIVE' } });
+    fail('Your active student enrollment could not be found', 403, 'NOT_ENROLLED');
+  }
+  const isDemo = /^[A-F0-9]{6}$/i.test(code);
+  const session = await prisma.attendanceSession.findFirst({ where: isDemo ? { demoCode: code.toUpperCase() } : { qrTokenHash: hash(code) }, include: { checks: { where: { studentId: student.id }, take: 1 } } });
+  if (!session) {
+    await prisma.attendanceScanFailure.create({ data: { actorUserId: req.auth!.id, reasonCode: 'INVALID_OR_EXPIRED_CODE' } });
+    fail('This code is invalid or has expired', 400, 'INVALID_OR_EXPIRED_CODE');
+  }
+  const now = new Date();
+  if (session.status !== 'ACTIVE' || now < session.startsAt || now > session.endsAt || (!isDemo && (!session.qrExpiresAt || session.qrExpiresAt < now))) {
+    await prisma.attendanceScanFailure.create({ data: { actorUserId: req.auth!.id, sessionId: session.id, reasonCode: 'CODE_EXPIRED' } });
+    fail('This session code has expired', 410, 'CODE_EXPIRED');
+  }
+  if (session.checks.length === 0) {
+    await prisma.attendanceScanFailure.create({ data: { actorUserId: req.auth!.id, sessionId: session.id, reasonCode: 'NOT_ENROLLED' } });
+    fail('You are not enrolled in this class', 403, 'NOT_ENROLLED');
+  }
+  const check = session.checks[0]!;
+  if (check.scannedAt) {
+    await prisma.attendanceScanFailure.create({ data: { actorUserId: req.auth!.id, sessionId: session.id, reasonCode: 'DUPLICATE_SCAN' } });
+    fail('You have already scanned for this session', 409, 'ALREADY_SCANNED');
+  }
+  const ticket = token(); const config = await settings(); const expiresAt = new Date(now.getTime() + config.scanWindowSeconds * 1000);
+  const marked = await prisma.attendanceCheck.updateMany({ where: { id: check.id, scannedAt: null }, data: { scannedAt: now } });
+  if (!marked.count) {
+    await prisma.attendanceScanFailure.create({ data: { actorUserId: req.auth!.id, sessionId: session.id, reasonCode: 'DUPLICATE_SCAN' } });
+    fail('You have already scanned for this session', 409, 'ALREADY_SCANNED');
+  }
+  await prisma.verificationTicket.create({ data: { sessionId: session.id, studentId: student.id, tokenHash: hash(ticket), expiresAt } });
+  res.status(201).json({ success: true, data: { ticket, expiresAt, sessionId: session.id, faceCheckRequired: config.faceCheckRequired, message: 'Scan received. Complete face verification to record attendance.' } });
+}));
+
+/** Called by the face verification service only after it has accepted the student's live face check. */
+export async function completeVerifiedAttendance(ticket: string) {
+  if (typeof ticket !== 'string' || ticket.length < 20 || ticket.length > 128) fail('Verification ticket is invalid or expired', 400, 'TICKET_INVALID');
+  const now = new Date();
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const pending = await tx.verificationTicket.findFirst({
+        where: { tokenHash: hash(ticket), usedAt: null, expiresAt: { gt: now }, session: { status: { in: ['ACTIVE', 'PAUSED'] } } },
+        include: { session: { select: { startsAt: true } } },
+      });
+      if (!pending) fail('Verification ticket is invalid or expired', 410, 'TICKET_INVALID');
+      const check = await tx.attendanceCheck.findUnique({ where: { sessionId_studentId: { sessionId: pending.sessionId, studentId: pending.studentId } }, select: { id: true, status: true, scannedAt: true } });
+      if (!check || !check.scannedAt || check.status !== 'PENDING') fail('Attendance check is no longer pending', 409, 'CHECK_NOT_PENDING');
+      const config = await tx.attendanceSettings.findUnique({ where: { id: 'default' }, select: { lateCutoffMinutes: true } });
+      const cutoffAt = new Date(pending.session.startsAt.getTime() + (config?.lateCutoffMinutes ?? 10) * 60_000);
+      const status = check.scannedAt <= cutoffAt ? 'PRESENT' : 'LATE';
+      await tx.verificationTicket.update({ where: { id: pending.id }, data: { usedAt: now } });
+      await tx.attendanceCheck.update({ where: { id: check.id }, data: { status, checkedAt: now } });
+      return { sessionId: pending.sessionId, studentId: pending.studentId, status, scannedAt: check.scannedAt, checkedAt: now };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') fail('Attendance check was updated concurrently. Retry verification.', 409, 'CHECK_CONFLICT');
+    throw error;
+  }
+}
+
+attendanceRouter.get('/admin/settings', authenticate, authorize('ADMIN'), handle(async (_req, res) => res.json({ success: true, data: await settings() })));
+attendanceRouter.get('/admin/scan-failures', authenticate, authorize('ADMIN'), handle(async (_req, res) => {
+  const data = await prisma.attendanceScanFailure.findMany({ orderBy: { occurredAt: 'desc' }, take: 100, include: { actor: { select: { email: true } }, session: { select: { id: true, classId: true, sectionId: true, startsAt: true } } } });
+  res.json({ success: true, data });
+}));
+attendanceRouter.put('/admin/settings', authenticate, authorize('ADMIN'), requireTrustedOrigin, handle(async (req, res) => {
+  const input = z.object({ qrExpirySeconds: z.number().int().min(10).max(300), scanWindowSeconds: z.number().int().min(60).max(3600), lateCutoffMinutes: z.number().int().min(0).max(120), faceCheckRequired: z.boolean() }).parse(req.body);
+  res.json({ success: true, data: await prisma.attendanceSettings.upsert({ where: { id: 'default' }, create: { id: 'default', ...input }, update: input }) });
+}));
+
