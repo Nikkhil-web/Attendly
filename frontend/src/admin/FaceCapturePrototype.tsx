@@ -11,6 +11,7 @@ const wasmPath = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${sdkVers
 const modelPath =
   "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 const consentVersion = "phase4-consent-v1";
+const demoAcknowledgementKey = "attendly.face-enrollment-demo-acknowledgements.v1";
 
 type Step = "consent" | "capture" | "review";
 type QualityState = "waiting" | "pass" | "fail";
@@ -79,6 +80,7 @@ export function FaceCapturePrototype() {
   const [step, setStep] = useState<Step>("consent");
   const [studentId, setStudentId] = useState("");
   const [consented, setConsented] = useState(false);
+  const [acknowledgementRecorded, setAcknowledgementRecorded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [running, setRunning] = useState(false);
   const [singleFace, setSingleFace] = useState(false);
@@ -208,6 +210,21 @@ export function FaceCapturePrototype() {
 
   function proceedToCapture() {
     if (!studentId || !consented) return;
+    const acknowledgement = {
+      studentId,
+      acknowledgedAt: new Date().toISOString(),
+      version: consentVersion,
+      kind: "DEMO_ONLY",
+    };
+    try {
+      const existing = JSON.parse(window.localStorage.getItem(demoAcknowledgementKey) ?? "[]") as unknown;
+      const records = Array.isArray(existing) ? existing.filter((entry) => entry && typeof entry === "object" && "studentId" in entry && entry.studentId !== studentId) : [];
+      window.localStorage.setItem(demoAcknowledgementKey, JSON.stringify([...records, acknowledgement]));
+      setAcknowledgementRecorded(true);
+    } catch {
+      setError("The demo acknowledgement could not be recorded in this browser. Check browser storage settings and retry.");
+      return;
+    }
     setStep("capture");
     setAngleIndex(0);
     setCompletedAngles([]);
@@ -262,10 +279,12 @@ export function FaceCapturePrototype() {
 
       {step === "consent" && (
         <section className="face-prototype-card" aria-labelledby="face-consent-heading">
-          <h2 id="face-consent-heading">Permission for face enrollment</h2>
+          <h2 id="face-consent-heading">Demo acknowledgement before camera guidance</h2>
+          {selectedStudent && <p className="face-enrollment-copy"><strong>Selected student:</strong> {selectedStudent.firstName} {selectedStudent.lastName} · {selectedStudent.studentId}</p>}
+          <p className="face-enrollment-copy">This demonstration only checks camera framing and movement. It does not enroll the student, identify them, or create an attendance record. Camera frames and landmarks stay in this browser session. Continuing records a demo acknowledgement in this browser only; it is not legal consent or an institutional consent record.</p>
           <p className="face-enrollment-copy">A face template may be used to help verify attendance. During guided capture, the camera checks face position; the image is processed for this purpose and is not kept. A completed enrollment would store an encrypted template for attendance verification only. Consent can be withdrawn through the school office; withdrawal disables verification and starts deletion. An approved alternative attendance process is available.</p>
           <p className="face-enrollment-copy">For students who require guardian consent, a verified authorized guardian must give permission before capture. Do not continue if age or guardian authority has not been verified.</p>
-          <p className="face-enrollment-draft">Draft consent text · version {consentVersion}. Institutional privacy/legal approval is still required; this screen does not record consent.</p>
+          <p className="face-enrollment-draft">Acknowledgement version {consentVersion}. This demo record is stored locally in this browser and is not sent to the server.</p>
           <label className="face-enrollment-field" htmlFor="face-student">Student</label>
           <select id="face-student" className="ui-input" value={studentId} onChange={(event) => setStudentId(event.target.value)} disabled={students.isPending || students.isError}>
             <option value="">Select a student</option>
@@ -275,9 +294,10 @@ export function FaceCapturePrototype() {
           {!students.isPending && !students.isError && students.data?.data.length === 0 && <p className="admin-form-note">No active students are available for this enrollment flow.</p>}
           <label className="admin-checkbox face-prototype-consent">
             <input type="checkbox" checked={consented} onChange={(event) => setConsented(event.target.checked)} />
-            <span>I confirm the student or verified authorized guardian has reviewed this draft information and given permission to continue with a temporary camera guidance check.</span>
+            <span>I confirm the student or verified authorized guardian has heard this explanation and acknowledges this temporary camera guidance demonstration may proceed. This checkbox does not record legal consent.</span>
           </label>
-          <div className="admin-form-actions"><Button disabled={!studentId || !consented} onClick={proceedToCapture}>Continue to camera guidance</Button></div>
+          {error && <Toast variant="error">{error}</Toast>}
+          <div className="admin-form-actions"><Button disabled={!studentId || !consented} onClick={proceedToCapture}>Record acknowledgement and continue</Button></div>
         </section>
       )}
 
@@ -287,6 +307,7 @@ export function FaceCapturePrototype() {
             <p className="face-enrollment-copy"><strong>Student:</strong> {selectedStudent?.firstName} {selectedStudent?.lastName} · {selectedStudent?.studentId}</p>
             <p className="face-enrollment-copy"><strong>Capture {angleIndex + 1} of {captureAngles.length}:</strong> {captureAngles[angleIndex]}. {completedAngles.length > 0 && `Completed: ${completedAngles.join(", ")}.`}</p>
             <ul className="face-guidance-list"><li>Face the camera and stay within the center guide.</li><li>Use even lighting from the front; avoid darkness and strong backlight.</li><li>Keep facial landmarks visible; remove items that cover them only if comfortable.</li><li>Hold still. If glasses, head coverings, disability, or another condition prevents a check, use the manual alternative without penalty.</li></ul>
+            <h2>Camera setup</h2>
             <div className="face-prototype-preview">
               <video ref={videoRef} muted playsInline aria-label="Live camera preview" />
               <canvas ref={canvasRef} aria-hidden="true" />
@@ -307,12 +328,12 @@ export function FaceCapturePrototype() {
             </div>
             {error && <Toast variant="error">{error}</Toast>}
             <div className="admin-form-actions">
-              {!running ? <Button disabled={busy} onClick={() => void startCamera()}>{busy ? "Starting camera…" : "Start camera"}</Button> : <Button variant="secondary" onClick={stopCamera}>Stop camera</Button>}
+              {!running ? <Button disabled={busy} onClick={() => void startCamera()}>{busy ? "Starting camera…" : error ? "Retry camera" : "Start camera"}</Button> : <Button variant="secondary" onClick={stopCamera}>Stop camera</Button>}
               {angleStartedAt === null ? <Button variant="secondary" disabled={!running || !singleFace || Object.values(quality).some((state) => state !== "pass") || !livenessPassed} onClick={() => { setAngleStartedAt(performance.now()); setAngleHeld(false); window.setTimeout(() => setAngleHeld(true), 1200); }}>Hold this angle</Button> : <Button variant="secondary" disabled={!angleHeld} onClick={acceptAngle}>Confirm angle</Button>}
               <Button variant="secondary" onClick={() => { stopCamera(); setError(""); setStep("consent"); }}>Back</Button>
             </div>
           </section>
-          <p className="admin-form-note">Camera access needs HTTPS or localhost. If denied, allow it in browser site settings and retry. Camera permission can also be stopped from the browser’s address bar or by closing this page.</p>
+          <div className="admin-form-note" role="note"><strong>Camera not available?</strong> Allow camera access in the browser address bar or site settings, confirm the device camera is connected and not in use by another app, then select <em>Retry camera</em>. On a secure HTTPS or localhost page, the browser may ask again. If access remains unavailable or the student prefers not to use the camera, stop here and use the school's manual attendance review process.</div>
         </>
       )}
 
@@ -320,7 +341,7 @@ export function FaceCapturePrototype() {
         <section className="face-prototype-card" aria-labelledby="face-review-heading">
           <h2 id="face-review-heading">Review capture guidance</h2>
           <p className="face-enrollment-copy">Guidance completed for: {completedAngles.join(", ")}. Camera frames were used only in this session; no image or template was retained. Review the student's appearance with them and ask for another attempt if the positioning needs correction.</p>
-          <Toast variant="info">No identity template was generated or submitted. Local randomized movement prompts and image-quality heuristics are experimental only. Enrollment remains disabled pending approved model evaluation, thresholds, privacy review, and secure backend.</Toast>
+          <Toast variant="info">Demo acknowledgement {acknowledgementRecorded ? "was recorded in this browser" : "is not a legal consent record"}. No identity template was generated or submitted. Local randomized movement prompts and image-quality heuristics are experimental only. Enrollment remains disabled pending approved model evaluation, thresholds, privacy review, and secure backend.</Toast>
           <p className="face-enrollment-copy">No duplicate-face comparison is performed. Use the approved manual attendance process when capture is unsuitable or the student prefers not to participate.</p>
           <div className="admin-form-actions"><Button variant="secondary" onClick={() => { setAngleIndex(0); setCompletedAngles([]); setLivenessPrompt(""); setStep("capture"); }}>Retry camera guidance</Button><Button variant="secondary" onClick={() => { setError(""); setConsentForRetry(); }}>Start over</Button></div>
         </section>
