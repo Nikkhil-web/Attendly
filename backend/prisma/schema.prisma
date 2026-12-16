@@ -627,6 +627,7 @@ model AttendanceCheck {
   sessionId String
   studentId String
   status AttendanceCheckStatus @default(PENDING)
+  verificationMethod String?
   scannedAt DateTime?
   checkedAt DateTime?
   session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)

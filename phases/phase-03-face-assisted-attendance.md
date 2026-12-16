@@ -47,10 +47,10 @@
   - [x] **3.8.2** Display countdown and clear scanning, checking, matched, and failed states.
   - [x] **3.8.3** Explain how to retry or request manual attendance when the camera is unavailable.
 
-- [ ] **3.9** Connect a successful demo verification to an attendance record; prevent a duplicate record for the same student/session.
-  - **3.9.1** Store the student, session, result, method, and check-in time.
-  - **3.9.2** Set present/late from the session start and late cutoff.
-  - **3.9.3** Return the existing result if the same student submits twice.
+- [x] **3.9** Connect a successful demo verification to an attendance record; prevent a duplicate record for the same student/session.
+  - [x] **3.9.1** Store the student, session, result, method, and check-in time.
+  - [x] **3.9.2** Set present/late from the session start and late cutoff.
+  - [x] **3.9.3** Return the existing result if the same student submits twice.
 
 - [ ] **3.10** Add a duplicate-face demo check when a usable local embedding is available; if it is only mocked, show that it is a simulated duplicate result.
   - **3.10.1** Compare a new enrollment embedding against existing demo embeddings.

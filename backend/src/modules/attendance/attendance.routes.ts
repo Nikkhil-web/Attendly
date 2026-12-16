@@ -169,6 +169,13 @@ attendanceRouter.post('/sessions/verify-face', authenticate, authorize('STUDENT'
     biometricConsents: { where: { withdrawnAt: null, consentVersion: 'phase4-consent-v1' }, take: 1, select: { id: true } },
   } });
   if (!student || student.enrollmentStatus !== 'ACTIVE' || student.user.status !== 'ACTIVE') fail('Your active student account could not be verified.', 403, 'STUDENT_INACTIVE');
+  const submittedTicket = await prisma.verificationTicket.findFirst({ where: { tokenHash: hash(input.ticket), studentId: student.id }, select: { sessionId: true, studentId: true } });
+  if (submittedTicket) {
+    const recorded = await prisma.attendanceCheck.findUnique({ where: { sessionId_studentId: { sessionId: submittedTicket.sessionId, studentId: submittedTicket.studentId } }, select: { status: true, scannedAt: true, checkedAt: true, verificationMethod: true } });
+    if (recorded && (recorded.status === 'PRESENT' || recorded.status === 'LATE')) {
+      return res.json({ success: true, data: { matched: true, replayed: true, attendance: { sessionId: submittedTicket.sessionId, studentId: submittedTicket.studentId, status: recorded.status, method: recorded.verificationMethod, scannedAt: recorded.scannedAt, checkedAt: recorded.checkedAt } } });
+    }
+  }
   const pending = await prisma.verificationTicket.findFirst({ where: { tokenHash: hash(input.ticket), studentId: student.id, usedAt: null, expiresAt: { gt: now }, session: { status: 'ACTIVE', startsAt: { lte: now }, endsAt: { gte: now } } }, include: { session: { select: { id: true } } } });
   if (!pending) fail('This verification has expired. Scan the active session QR and retry.', 410, 'TICKET_INVALID');
   const profile = student.faceProfile;
@@ -184,7 +191,7 @@ attendanceRouter.post('/sessions/verify-face', authenticate, authorize('STUDENT'
   const similarity = Math.max(-1, Math.min(1, dot));
   if (similarity < FACE_MATCH_THRESHOLD) return res.status(200).json({ success: true, data: { matched: false, similarity: Number(similarity.toFixed(4)), threshold: FACE_MATCH_THRESHOLD, message: 'Face did not match the enrolled profile. Retry with a fresh capture or request teacher review.' } });
   const attendance = await completeVerifiedAttendance(input.ticket);
-  return res.json({ success: true, data: { matched: true, similarity: Number(similarity.toFixed(4)), threshold: FACE_MATCH_THRESHOLD, attendance } });
+  return res.json({ success: true, data: { matched: true, replayed: false, similarity: Number(similarity.toFixed(4)), threshold: FACE_MATCH_THRESHOLD, attendance } });
 }));
 
 /** Called by the face verification service only after it has accepted the student's live face check. */
@@ -193,22 +200,26 @@ export async function completeVerifiedAttendance(ticket: string) {
   const now = new Date();
   try {
     return await prisma.$transaction(async (tx) => {
-      const pending = await tx.verificationTicket.findFirst({
-        where: { tokenHash: hash(ticket), usedAt: null, expiresAt: { gt: now }, session: { status: { in: ['ACTIVE', 'PAUSED'] } } },
-        include: { session: { select: { startsAt: true } } },
-      });
-      if (!pending) fail('Verification ticket is invalid or expired', 410, 'TICKET_INVALID');
-      const check = await tx.attendanceCheck.findUnique({ where: { sessionId_studentId: { sessionId: pending.sessionId, studentId: pending.studentId } }, select: { id: true, status: true, scannedAt: true } });
+      const ticketRow = await tx.verificationTicket.findUnique({ where: { tokenHash: hash(ticket) }, include: { session: { select: { startsAt: true, status: true } } } });
+      if (!ticketRow) fail('Verification ticket is invalid or expired', 410, 'TICKET_INVALID');
+      const check = await tx.attendanceCheck.findUnique({ where: { sessionId_studentId: { sessionId: ticketRow.sessionId, studentId: ticketRow.studentId } }, select: { id: true, status: true, scannedAt: true, checkedAt: true, verificationMethod: true } });
+      if (check && (check.status === 'PRESENT' || check.status === 'LATE')) return { sessionId: ticketRow.sessionId, studentId: ticketRow.studentId, status: check.status, method: check.verificationMethod, scannedAt: check.scannedAt, checkedAt: check.checkedAt };
+      if (ticketRow.usedAt || ticketRow.expiresAt <= now || !['ACTIVE', 'PAUSED'].includes(ticketRow.session.status)) fail('Verification ticket is invalid or expired', 410, 'TICKET_INVALID');
       if (!check || !check.scannedAt || check.status !== 'PENDING') fail('Attendance check is no longer pending', 409, 'CHECK_NOT_PENDING');
       const config = await tx.attendanceSettings.findUnique({ where: { id: 'default' }, select: { lateCutoffMinutes: true } });
-      const cutoffAt = new Date(pending.session.startsAt.getTime() + (config?.lateCutoffMinutes ?? 10) * 60_000);
+      const cutoffAt = new Date(ticketRow.session.startsAt.getTime() + (config?.lateCutoffMinutes ?? 10) * 60_000);
       const status = check.scannedAt <= cutoffAt ? 'PRESENT' : 'LATE';
-      await tx.verificationTicket.update({ where: { id: pending.id }, data: { usedAt: now } });
-      await tx.attendanceCheck.update({ where: { id: check.id }, data: { status, checkedAt: now } });
-      return { sessionId: pending.sessionId, studentId: pending.studentId, status, scannedAt: check.scannedAt, checkedAt: now };
+      await tx.verificationTicket.update({ where: { id: ticketRow.id }, data: { usedAt: now } });
+      const saved = await tx.attendanceCheck.update({ where: { id: check.id }, data: { status, verificationMethod: 'FACE_MATCH', checkedAt: now }, select: { status: true, verificationMethod: true, scannedAt: true, checkedAt: true } });
+      return { sessionId: ticketRow.sessionId, studentId: ticketRow.studentId, status: saved.status, method: saved.verificationMethod, scannedAt: saved.scannedAt, checkedAt: saved.checkedAt };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') fail('Attendance check was updated concurrently. Retry verification.', 409, 'CHECK_CONFLICT');
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+      const ticketRow = await prisma.verificationTicket.findUnique({ where: { tokenHash: hash(ticket) }, select: { sessionId: true, studentId: true } });
+      const check = ticketRow ? await prisma.attendanceCheck.findUnique({ where: { sessionId_studentId: { sessionId: ticketRow.sessionId, studentId: ticketRow.studentId } }, select: { status: true, verificationMethod: true, scannedAt: true, checkedAt: true } }) : null;
+      if (ticketRow && check && (check.status === 'PRESENT' || check.status === 'LATE')) return { sessionId: ticketRow.sessionId, studentId: ticketRow.studentId, status: check.status, method: check.verificationMethod, scannedAt: check.scannedAt, checkedAt: check.checkedAt };
+      fail('Attendance check was updated concurrently. Retry verification.', 409, 'CHECK_CONFLICT');
+    }
     throw error;
   }
 }
