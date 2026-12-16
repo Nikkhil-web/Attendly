@@ -30,7 +30,7 @@
   - [x] **3.5.3** Convert the model output into a normalized numeric embedding and associate it with the selected student.
   - [x] **3.5.4** Store the embedding through the existing development enrollment endpoint; never use landmarks alone as an identity template.
 
-- [ ] **3.6** Match an attendance face against the enrolled student's embedding.
+- [x] **3.6** Match an attendance face against the enrolled student's embedding.
   - **3.6.1** Capture a fresh frame after the student scans the session QR and completes the prompt.
   - **3.6.2** Run the same alignment and model preprocessing used during enrollment.
   - **3.6.3** Compare the new embedding with that student's enrolled embedding using cosine similarity or the model's selected distance measure.
@@ -42,10 +42,10 @@
   - [x] **3.7.2** Ask for a short blink/smile or angle movement as a visible demo challenge.
   - [x] **3.7.3** If camera access or the challenge fails, offer retry and manual teacher review.
 
-- [ ] **3.8** After QR scan, show the student challenge, countdown, progress, retry/timeout states, and camera-denial recovery.
-  - **3.8.1** Show the challenge returned for the scanned session.
-  - **3.8.2** Display countdown and clear scanning, checking, matched, and failed states.
-  - **3.8.3** Explain how to retry or request manual attendance when the camera is unavailable.
+- [x] **3.8** After QR scan, show the student challenge, countdown, progress, retry/timeout states, and camera-denial recovery.
+  - [x] **3.8.1** Show the challenge returned for the scanned session.
+  - [x] **3.8.2** Display countdown and clear scanning, checking, matched, and failed states.
+  - [x] **3.8.3** Explain how to retry or request manual attendance when the camera is unavailable.
 
 - [ ] **3.9** Connect a successful demo verification to an attendance record; prevent a duplicate record for the same student/session.
   - **3.9.1** Store the student, session, result, method, and check-in time.

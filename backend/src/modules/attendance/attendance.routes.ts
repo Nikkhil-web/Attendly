@@ -5,12 +5,14 @@ import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { authenticate, authorize, requireTrustedOrigin } from '../../middleware/auth.js';
+import { decryptTemplate } from '../biometrics/template-encryption.js';
 
 export const attendanceRouter = Router();
 const handle = (fn: (req: Request, res: Response) => Promise<unknown>): RequestHandler => (req, res, next) => { void fn(req, res).catch(next); };
 function fail(message: string, status = 400, code = 'VALIDATION_ERROR'): never { throw new AppError(message, status, code); }
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const token = () => randomBytes(24).toString('base64url');
+const FACE_MATCH_THRESHOLD = 0.45;
 const settingsDefaults = { id: 'default', qrExpirySeconds: 30, scanWindowSeconds: 900, lateCutoffMinutes: 10, faceCheckRequired: true };
 async function settings() { return prisma.attendanceSettings.upsert({ where: { id: 'default' }, create: settingsDefaults, update: {} }); }
 async function teacherId(userId: string) { return (await prisma.teacherProfile.findUnique({ where: { userId }, select: { id: true } }))?.id; }
@@ -130,18 +132,59 @@ attendanceRouter.post('/sessions/scan', authenticate, authorize('STUDENT'), requ
     fail('You are not enrolled in this class', 403, 'NOT_ENROLLED');
   }
   const check = session.checks[0]!;
-  if (check.scannedAt) {
+  if (check.scannedAt && check.status !== 'PENDING') {
     await prisma.attendanceScanFailure.create({ data: { actorUserId: req.auth!.id, sessionId: session.id, reasonCode: 'DUPLICATE_SCAN' } });
-    fail('You have already scanned for this session', 409, 'ALREADY_SCANNED');
+    fail('You have already checked in for this session', 409, 'ALREADY_SCANNED');
+  }
+  if (check.scannedAt) {
+    const activeTicket = await prisma.verificationTicket.findFirst({ where: { sessionId: session.id, studentId: student.id, usedAt: null, expiresAt: { gt: now } }, select: { id: true } });
+    if (activeTicket) {
+      await prisma.attendanceScanFailure.create({ data: { actorUserId: req.auth!.id, sessionId: session.id, reasonCode: 'DUPLICATE_SCAN' } });
+      fail('Your scan is already in progress. Continue the current face check.', 409, 'SCAN_IN_PROGRESS');
+    }
   }
   const ticket = token(); const config = await settings(); const expiresAt = new Date(now.getTime() + config.scanWindowSeconds * 1000);
-  const marked = await prisma.attendanceCheck.updateMany({ where: { id: check.id, scannedAt: null }, data: { scannedAt: now } });
+  const marked = check.scannedAt ? { count: 1 } : await prisma.attendanceCheck.updateMany({ where: { id: check.id, scannedAt: null, status: 'PENDING' }, data: { scannedAt: now } });
   if (!marked.count) {
     await prisma.attendanceScanFailure.create({ data: { actorUserId: req.auth!.id, sessionId: session.id, reasonCode: 'DUPLICATE_SCAN' } });
     fail('You have already scanned for this session', 409, 'ALREADY_SCANNED');
   }
   await prisma.verificationTicket.create({ data: { sessionId: session.id, studentId: student.id, tokenHash: hash(ticket), expiresAt } });
-  res.status(201).json({ success: true, data: { ticket, expiresAt, sessionId: session.id, faceCheckRequired: config.faceCheckRequired, message: 'Scan received. Complete face verification to record attendance.' } });
+  res.status(check.scannedAt ? 200 : 201).json({ success: true, data: { ticket, expiresAt, sessionId: session.id, faceCheckRequired: config.faceCheckRequired, challenge: 'Center your face in the camera and hold still for the countdown.', message: 'Scan received. Complete the face challenge before the timer expires.' } });
+}));
+
+// The ticket binds this 1:1 match to the student and session resolved during QR scan.
+attendanceRouter.post('/sessions/verify-face', authenticate, authorize('STUDENT'), requireTrustedOrigin, handle(async (req, res) => {
+  const input = z.object({ ticket: z.string().min(20).max(128), embeddingBase64: z.string().min(1).max(4096) }).strict().parse(req.body);
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(input.embeddingBase64)) fail('Face check could not be completed. Capture again.', 400, 'EMBEDDING_INVALID');
+  const probe = Buffer.from(input.embeddingBase64, 'base64');
+  if (probe.length !== 256 * 4) fail('Face check could not be completed. Capture again.', 400, 'EMBEDDING_INVALID');
+  let normSquared = 0;
+  for (let i = 0; i < 256; i++) { const value = probe.readFloatLE(i * 4); if (!Number.isFinite(value)) fail('Face check could not be completed. Capture again.', 400, 'EMBEDDING_INVALID'); normSquared += value * value; }
+  if (normSquared < 0.98 || normSquared > 1.02) fail('Face check could not be completed. Capture again.', 400, 'EMBEDDING_INVALID');
+  const now = new Date();
+  const student = await prisma.studentProfile.findUnique({ where: { userId: req.auth!.id }, select: {
+    id: true, enrollmentStatus: true, user: { select: { status: true } },
+    faceProfile: { select: { id: true, status: true, templates: { where: { status: 'ACTIVE' }, orderBy: { version: 'desc' }, take: 1 } } },
+    biometricConsents: { where: { withdrawnAt: null, consentVersion: 'phase4-consent-v1' }, take: 1, select: { id: true } },
+  } });
+  if (!student || student.enrollmentStatus !== 'ACTIVE' || student.user.status !== 'ACTIVE') fail('Your active student account could not be verified.', 403, 'STUDENT_INACTIVE');
+  const pending = await prisma.verificationTicket.findFirst({ where: { tokenHash: hash(input.ticket), studentId: student.id, usedAt: null, expiresAt: { gt: now }, session: { status: 'ACTIVE', startsAt: { lte: now }, endsAt: { gte: now } } }, include: { session: { select: { id: true } } } });
+  if (!pending) fail('This verification has expired. Scan the active session QR and retry.', 410, 'TICKET_INVALID');
+  const profile = student.faceProfile;
+  const template = profile?.templates[0];
+  if (!profile || profile.status !== 'ACTIVE' || !template || student.biometricConsents.length === 0 || template.algorithmId !== 'intel-face-reidentification-retail-0095' || template.modelVersion !== '2023.0' || template.dimension !== 256 || template.encoding !== 'float32-le' || template.normalization !== 'l2') {
+    fail('No active face enrollment is available for verification. Use teacher review or the approved manual process.', 409, 'ENROLLMENT_INACTIVE');
+  }
+  const stored = decryptTemplate(template);
+  let dot = 0;
+  for (let i = 0; i < 256; i++) dot += probe.readFloatLE(i * 4) * stored.readFloatLE(i * 4);
+  probe.fill(0); stored.fill(0);
+  await prisma.biometricAuditEvent.create({ data: { action: 'TEMPLATE_ACCESSED', actorUserId: req.auth!.id, studentProfileId: student.id, faceProfileId: profile.id, faceTemplateId: template.id, reasonCode: 'ATTENDANCE_1_TO_1_MATCH' } });
+  const similarity = Math.max(-1, Math.min(1, dot));
+  if (similarity < FACE_MATCH_THRESHOLD) return res.status(200).json({ success: true, data: { matched: false, similarity: Number(similarity.toFixed(4)), threshold: FACE_MATCH_THRESHOLD, message: 'Face did not match the enrolled profile. Retry with a fresh capture or request teacher review.' } });
+  const attendance = await completeVerifiedAttendance(input.ticket);
+  return res.json({ success: true, data: { matched: true, similarity: Number(similarity.toFixed(4)), threshold: FACE_MATCH_THRESHOLD, attendance } });
 }));
 
 /** Called by the face verification service only after it has accepted the student's live face check. */
