@@ -130,5 +130,11 @@
 .scan-card video[hidden] { display:none; }
 .attendance-progress { color:#68716a; font-size:12px; margin:0; }
 .attendance-progress strong { color:var(--green-dark); }
+.manual-review-list { display:grid; gap:12px; max-width:850px; }
+.manual-review-card { display:grid; gap:12px; padding:18px; }
+.manual-review-card header { align-items:flex-start; display:flex; justify-content:space-between; gap:12px; }
+.manual-review-card h2,.manual-review-card p { margin:0; }
+.manual-review-card header p,.manual-review-card header span { color:#68716a; font-size:11px; }
+.manual-review-card label { display:grid; gap:6px; font-size:12px; font-weight:600; }
 @media(max-width:850px) { .admin-launch-grid { grid-template-columns:1fr; } .admin-assignment-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:560px) { .admin-page-heading { align-items:flex-start; flex-direction:column; gap:12px; } .admin-page-heading h1 { font-size:27px; } .admin-form-grid,.admin-wizard-progress { grid-template-columns:1fr 1fr; } .admin-wizard-progress span { font-size:7px; } .admin-pagination { align-items:flex-start; flex-direction:column; gap:9px; } .admin-toolbar { align-items:stretch; flex-direction:column; } .admin-search { max-width:none; } .admin-filter,.admin-filter .ui-input { width:100%; } .admin-assignment-grid { grid-template-columns:1fr; } .admin-linked-child { align-items:flex-start; flex-direction:column; gap:4px; } }

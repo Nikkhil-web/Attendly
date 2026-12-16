@@ -27,7 +27,7 @@ import {
 } from "./admin/AdminPages";
 import { FaceCapturePrototype } from "./admin/FaceCapturePrototype";
 import { BiometricEnrollmentsPage } from "./admin/BiometricEnrollmentsPage";
-import { AttendanceSettingsPage, ProjectorPage, StudentScanPage, TeacherSessionDetailPage, TeacherSessionsPage } from "./app/AttendancePages";
+import { AttendanceSettingsPage, ProjectorPage, StudentScanPage, TeacherManualReviewsPage, TeacherSessionDetailPage, TeacherSessionsPage } from "./app/AttendancePages";
 
 function RequireAuth() {
   const { user, isLoading } = useAuth();
@@ -181,6 +181,7 @@ export default function App() {
             }
           />
           <Route path="/teacher/sessions" element={<RequireRole role="TEACHER"><TeacherSessionsPage /></RequireRole>} />
+          <Route path="/teacher/manual-reviews" element={<RequireRole role="TEACHER"><TeacherManualReviewsPage /></RequireRole>} />
           <Route path="/teacher/sessions/:id" element={<RequireRole role="TEACHER"><TeacherSessionDetailPage /></RequireRole>} />
           <Route path="/teacher/sessions/:id/projector" element={<RequireRole role="TEACHER"><ProjectorPage /></RequireRole>} />
           <Route path="/student/scan" element={<RequireRole role="STUDENT"><StudentScanPage /></RequireRole>} />

@@ -234,6 +234,52 @@ export async function completeVerifiedAttendance(ticket: string) {
   }
 }
 
+attendanceRouter.post('/sessions/manual-review', authenticate, authorize('STUDENT'), requireTrustedOrigin, handle(async (req, res) => {
+  const input = z.object({ ticket: z.string().min(20).max(128), reasonCode: z.enum(['CAMERA_UNAVAILABLE', 'FACE_MATCH_FAILED', 'VERIFICATION_ERROR']) }).strict().parse(req.body);
+  const student = await prisma.studentProfile.findUnique({ where: { userId: req.auth!.id }, select: { id: true, enrollmentStatus: true, user: { select: { status: true } } } });
+  if (!student || student.enrollmentStatus !== 'ACTIVE' || student.user.status !== 'ACTIVE') fail('Your active student account could not be verified.', 403, 'STUDENT_INACTIVE');
+  const ticketRow = await prisma.verificationTicket.findFirst({ where: { tokenHash: hash(input.ticket), studentId: student.id }, select: { sessionId: true } });
+  if (!ticketRow) fail('Attendance scan could not be found. Scan the session code again.', 404, 'TICKET_NOT_FOUND');
+  const check = await prisma.attendanceCheck.findUnique({ where: { sessionId_studentId: { sessionId: ticketRow.sessionId, studentId: student.id } }, select: { status: true } });
+  if (!check || check.status !== 'PENDING') fail('This attendance check is no longer awaiting review.', 409, 'CHECK_NOT_PENDING');
+  const existing = await prisma.manualAttendanceReview.findUnique({ where: { sessionId_studentId: { sessionId: ticketRow.sessionId, studentId: student.id } } });
+  if (existing?.status === 'RESOLVED') fail('A teacher has already reviewed this attendance request.', 409, 'REVIEW_ALREADY_RESOLVED');
+  const review = existing
+    ? await prisma.manualAttendanceReview.update({ where: { id: existing.id }, data: { reasonCode: input.reasonCode } })
+    : await prisma.manualAttendanceReview.create({ data: { sessionId: ticketRow.sessionId, studentId: student.id, reasonCode: input.reasonCode } });
+  return res.status(existing ? 200 : 201).json({ success: true, data: { id: review.id, status: review.status, message: 'Your teacher has been asked to review this attendance check.' } });
+}));
+
+attendanceRouter.get('/teacher/manual-reviews', authenticate, authorize('TEACHER'), handle(async (req, res) => {
+  const reviews = await prisma.manualAttendanceReview.findMany({
+    where: { status: 'PENDING', session: { teacherUserId: req.auth!.id } },
+    include: {
+      student: { select: { firstName: true, lastName: true, studentId: true } },
+      session: { select: { id: true, startsAt: true, classroom: { select: { name: true } }, section: { select: { name: true } }, classSubject: { select: { subject: { select: { name: true } } } } } },
+    }, orderBy: { createdAt: 'asc' },
+  });
+  return res.json({ success: true, data: reviews });
+}));
+
+attendanceRouter.post('/teacher/manual-reviews/:id/decision', authenticate, authorize('TEACHER'), requireTrustedOrigin, handle(async (req, res) => {
+  const id = String(req.params.id);
+  const input = z.object({ status: z.enum(['PRESENT', 'LATE']), reason: z.string().trim().min(5).max(500) }).strict().parse(req.body);
+  const review = await prisma.manualAttendanceReview.findUnique({ where: { id }, include: { session: { select: { id: true, teacherUserId: true } } } });
+  if (!review) fail('Attendance review was not found', 404, 'NOT_FOUND');
+  if (review.session.teacherUserId !== req.auth!.id) fail('You do not have access to this attendance review', 403, 'FORBIDDEN');
+  if (review.status !== 'PENDING') fail('This attendance review has already been resolved', 409, 'REVIEW_RESOLVED');
+  const now = new Date();
+  const saved = await prisma.$transaction(async (tx) => {
+    const check = await tx.attendanceCheck.findUnique({ where: { sessionId_studentId: { sessionId: review.sessionId, studentId: review.studentId } }, select: { id: true, status: true, scannedAt: true } });
+    if (!check || check.status !== 'PENDING') fail('This attendance check is no longer awaiting review', 409, 'CHECK_NOT_PENDING');
+    const updatedCheck = await tx.attendanceCheck.update({ where: { id: check.id }, data: { status: input.status, verificationMethod: 'MANUAL_REVIEW', scannedAt: check.scannedAt ?? review.createdAt, checkedAt: now } });
+    const updatedReview = await tx.manualAttendanceReview.update({ where: { id: review.id }, data: { status: 'RESOLVED', resolvedAt: now, reviewedByUserId: req.auth!.id, teacherReason: input.reason } });
+    await logAction(tx, review.sessionId, req.auth!.id, 'MANUAL_ATTENDANCE_REVIEWED', { studentProfileId: review.studentId, status: input.status, reason: input.reason });
+    return { review: updatedReview, attendance: updatedCheck };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  return res.json({ success: true, data: saved });
+}));
+
 attendanceRouter.get('/admin/settings', authenticate, authorize('ADMIN'), handle(async (_req, res) => res.json({ success: true, data: await settings() })));
 attendanceRouter.get('/admin/scan-failures', authenticate, authorize('ADMIN'), handle(async (_req, res) => {
   const data = await prisma.attendanceScanFailure.findMany({ orderBy: { occurredAt: 'desc' }, take: 100, include: { actor: { select: { email: true } }, session: { select: { id: true, classId: true, sectionId: true, startsAt: true } } } });

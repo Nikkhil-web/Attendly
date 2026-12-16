@@ -71,6 +71,7 @@ export function AppShell() {
             </>
           )}
           {user?.role === "TEACHER" && <NavLink to="/teacher/sessions" className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}><span aria-hidden="true">◷</span>Sessions</NavLink>}
+          {user?.role === "TEACHER" && <NavLink to="/teacher/manual-reviews" className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}><span aria-hidden="true">✎</span>Manual reviews</NavLink>}
           {user?.role === "STUDENT" && <NavLink to="/student/scan" className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}><span aria-hidden="true">▦</span>Scan attendance</NavLink>}
           {user?.role === "ADMIN" && (
             <NavLink

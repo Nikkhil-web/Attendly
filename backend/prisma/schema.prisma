@@ -105,6 +105,7 @@ model User {
   enrollmentAttempts        EnrollmentAttempt[] @relation("EnrollmentAttemptOperator")
   startedAttendanceSessions AttendanceSession[] @relation("SessionStarter")
   attendanceChanges         SessionAuditEvent[]
+  reviewedManualAttendanceReviews ManualAttendanceReview[] @relation("ManualAttendanceReviewTeacher")
   scanFailures              AttendanceScanFailure[]
 
   @@index([status, role])
@@ -340,6 +341,7 @@ model StudentProfile {
   enrollmentAttempts EnrollmentAttempt[]
   attendanceChecks AttendanceCheck[]
   verificationTickets VerificationTicket[]
+  manualAttendanceReviews ManualAttendanceReview[]
 
   @@index([departmentId, enrollmentStatus])
   @@index([lastName, firstName])
@@ -618,6 +620,7 @@ model AttendanceSession {
   tickets VerificationTicket[]
   audits SessionAuditEvent[]
   scanFailures AttendanceScanFailure[]
+  manualReviews ManualAttendanceReview[]
   @@index([teacherUserId, startsAt])
   @@index([classId, sectionId, startsAt, endsAt])
   @@index([status, endsAt])
@@ -668,6 +671,27 @@ model AttendanceScanFailure {
   session AttendanceSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   @@index([sessionId, occurredAt])
   @@index([occurredAt])
+}
+enum ManualAttendanceReviewStatus {
+  PENDING
+  RESOLVED
+}
+model ManualAttendanceReview {
+  id String @id @default(cuid())
+  sessionId String
+  studentId String
+  reasonCode String
+  status ManualAttendanceReviewStatus @default(PENDING)
+  createdAt DateTime @default(now())
+  resolvedAt DateTime?
+  reviewedByUserId String?
+  teacherReason String?
+  session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  reviewedBy User? @relation("ManualAttendanceReviewTeacher", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  @@unique([sessionId, studentId])
+  @@index([status, createdAt])
+  @@index([sessionId, status])
 }
 model AttendanceSettings {
   id String @id @default("default")

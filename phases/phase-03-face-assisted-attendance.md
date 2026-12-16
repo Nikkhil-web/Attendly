@@ -60,9 +60,9 @@
   - [x] **3.11.1** Show an attendance confirmation after a successful match.
   - [x] **3.11.2** Show the matching failure reason and next action without exposing another student's information.
   
-- [ ] **3.12** Provide a manual teacher-review path after repeated camera/match failures.
-  - **3.12.1** Add the failed attempt to the teacher's pending list.
-  - **3.12.2** Let the teacher mark the student present/late with a reason.
+- [x] **3.12** Provide a manual teacher-review path after repeated camera/match failures.
+  - [x] **3.12.1** Add the failed attempt to the teacher's pending list.
+  - [x] **3.12.2** Let the teacher mark the student present/late with a reason.
 
 ## Demo done when
 
