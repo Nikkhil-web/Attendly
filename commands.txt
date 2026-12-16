@@ -1,0 +1,6 @@
+pnpm dev:frontend 
+
+pnpm dev:backend
+
+for /f "tokens=1,* delims==" %A in ('findstr /b "ATTENDLY_FACE_SIDECAR_TOKEN=" tools\face-embedding\.env') do set "ATTENDLY_FACE_SIDECAR_TOKEN=%B"
+tools\face-embedding\.venv\Scripts\python.exe tools\face-embedding\server.py

@@ -166,6 +166,7 @@ function ageOn(dateOfBirth: Date, today = new Date()) {
 }
 
 biometricsRouter.post('/students/:id/face-enrollment', authenticate, requirePermission('biometrics.enrollment.manage'), requireTrustedOrigin, postLimiter, handle(async (req, res) => {
+  const attemptStartedAt = new Date();
   if (env.BIOMETRIC_ENROLLMENT_ENABLED !== 'true' || env.NODE_ENV === 'production') {
     throw new ServiceUnavailableError('Biometric enrollment is not enabled', 'BIOMETRIC_ENROLLMENT_DISABLED');
   }
@@ -188,6 +189,9 @@ biometricsRouter.post('/students/:id/face-enrollment', authenticate, requirePerm
   const existingReplay = await prisma.enrollmentAttempt.findFirst({ where: { requestId: idempotencyKey }, select: { id: true, studentProfileId: true, operatorUserId: true, outcome: true } });
   if (existingReplay) {
     if (existingReplay.studentProfileId !== student.id || existingReplay.operatorUserId !== req.auth!.id) fail('Idempotency key has already been used', 409, 'IDEMPOTENCY_CONFLICT');
+    if (student.enrollmentStatus !== 'ACTIVE' || student.user.status !== 'ACTIVE') {
+      fail('Student is not eligible for enrollment', 409, 'STUDENT_INELIGIBLE');
+    }
     if (existingReplay.outcome === EnrollmentAttemptOutcome.SUCCEEDED && student.faceProfile?.status === 'ACTIVE' && student.biometricConsents.length > 0) {
       return res.status(200).json({ success: true, data: { status: 'ACTIVE', replayed: true } });
     }
@@ -198,7 +202,7 @@ biometricsRouter.post('/students/:id/face-enrollment', authenticate, requirePerm
       const attempt = await tx.enrollmentAttempt.create({ data: {
         studentProfileId: student.id, faceProfileId: student.faceProfile?.id ?? null,
         operatorUserId: req.auth!.id, outcome: EnrollmentAttemptOutcome.FAILED,
-        failureCode, requestId: idempotencyKey, completedAt: new Date(),
+        failureCode, requestId: idempotencyKey, startedAt: attemptStartedAt, completedAt: new Date(),
         ipAddress: req.ip ?? null, userAgent: req.get('user-agent')?.slice(0, 500) ?? null,
       } });
       await tx.biometricAuditEvent.create({ data: {
@@ -274,6 +278,7 @@ biometricsRouter.post('/students/:id/face-enrollment', authenticate, requirePerm
         outcome: EnrollmentAttemptOutcome.SUCCEEDED,
         qualityPolicyVersion,
         requestId: idempotencyKey,
+        startedAt: attemptStartedAt,
         ipAddress: auditIp,
         userAgent: auditAgent,
         completedAt: new Date(),

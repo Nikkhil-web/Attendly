@@ -395,6 +395,7 @@ export function StudentManagementPage() {
   const pageChange = usePageChange();
   const [wizard, setWizard] = useState(false);
   const [selected, setSelected] = useState<Student | null>(null);
+  const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const mutation = useAdminMutation();
   async function deactivateStudent(student: Student) {
@@ -481,6 +482,11 @@ export function StudentManagementPage() {
                   },
                 },
                 {
+                  key: "dateOfBirth",
+                  title: "Date of birth",
+                  render: (row) => formatStudentDate(row.dateOfBirth),
+                },
+                {
                   key: "guardian",
                   title: "Guardians",
                   render: (row) =>
@@ -497,6 +503,11 @@ export function StudentManagementPage() {
                   key: "status",
                   title: "Status",
                   render: (row) => <StatusBadge value={row.user.status} />,
+                },
+                {
+                  key: "edit",
+                  title: "Edit details",
+                  render: (row) => <button onClick={() => setEditingStudent(row)}>Edit</button>,
                 },
                 {
                   key: "action",
@@ -537,8 +548,10 @@ export function StudentManagementPage() {
         <StudentProfileDrawer
           student={selected}
           onClose={() => setSelected(null)}
+          onEdit={() => { setEditingStudent(selected); setSelected(null); }}
         />
       )}
+      {editingStudent && <StudentEditModal student={editingStudent} onClose={() => setEditingStudent(null)} onSaved={() => setEditingStudent(null)} />}
     </AdminPageFrame>
   );
 }
@@ -862,12 +875,78 @@ function StudentRegistrationWizard({
   );
 }
 
+function formatStudentDate(value: string | null) {
+  if (!value) return "Not provided";
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  if (!year || !month || !day) return "Not provided";
+  return new Date(year, month - 1, day).toLocaleDateString();
+}
+
+function StudentEditModal({ student, onClose, onSaved }: { student: Student; onClose: () => void; onSaved: () => void }) {
+  const departments = useApiOptions<Department>("departments", "departments");
+  const mutation = useAdminMutation();
+  const [firstName, setFirstName] = useState(student.firstName);
+  const [lastName, setLastName] = useState(student.lastName);
+  const [dateOfBirth, setDateOfBirth] = useState(student.dateOfBirth?.slice(0, 10) ?? "");
+  const [phone, setPhone] = useState(student.phone ?? "");
+  const [departmentId, setDepartmentId] = useState(student.departmentId ?? "");
+  const [enrollmentStatus, setEnrollmentStatus] = useState(student.enrollmentStatus);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const saved = await mutation.run(() => update("students", student.id, {
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
+      dateOfBirth: dateOfBirth ? new Date(`${dateOfBirth}T00:00:00.000Z`).toISOString() : null,
+      phone: phone.trim() || null,
+      departmentId: departmentId || null,
+      enrollmentStatus,
+    }), "Student details updated.");
+    if (saved) onSaved();
+  }
+
+  return (
+    <AdminModalForm title={`Edit ${student.firstName} ${student.lastName}`} onClose={onClose}>
+      <form onSubmit={(event) => void submit(event)}>
+        <div className="admin-form-grid">
+          <FormField label="First name" htmlFor="student-edit-first-name"><Input id="student-edit-first-name" value={firstName} onChange={(event) => setFirstName(event.target.value)} required /></FormField>
+          <FormField label="Last name" htmlFor="student-edit-last-name"><Input id="student-edit-last-name" value={lastName} onChange={(event) => setLastName(event.target.value)} required /></FormField>
+        </div>
+        <FormField label="Date of birth" htmlFor="student-edit-dob"><Input id="student-edit-dob" type="date" value={dateOfBirth} onChange={(event) => setDateOfBirth(event.target.value)} /></FormField>
+        <FormField label="Phone" htmlFor="student-edit-phone"><Input id="student-edit-phone" type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} /></FormField>
+        <FormField label="Department" htmlFor="student-edit-department">
+          <select id="student-edit-department" className="ui-input" value={departmentId} onChange={(event) => setDepartmentId(event.target.value)}>
+            <option value="">No department</option>
+            {(departments.data ?? []).map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
+          </select>
+        </FormField>
+        <FormField label="Student enrollment status" htmlFor="student-edit-status">
+          <select id="student-edit-status" className="ui-input" value={enrollmentStatus} onChange={(event) => setEnrollmentStatus(event.target.value)}>
+            <option value="ACTIVE">Active</option>
+            <option value="COMPLETED">Completed</option>
+            <option value="WITHDRAWN">Withdrawn</option>
+            <option value="TRANSFERRED">Transferred</option>
+          </select>
+        </FormField>
+        <p className="admin-form-note">Student ID and login email are managed separately and aren’t changed here.</p>
+        {mutation.error && <Toast variant="error">{mutation.error}</Toast>}
+        <div className="admin-form-actions">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button disabled={mutation.busy}>{mutation.busy ? "Saving…" : "Save student details"}</Button>
+        </div>
+      </form>
+    </AdminModalForm>
+  );
+}
+
 function StudentProfileDrawer({
   student,
   onClose,
+  onEdit,
 }: {
   student: Student;
   onClose: () => void;
+  onEdit: () => void;
 }) {
   return (
     <div
@@ -889,13 +968,17 @@ function StudentProfileDrawer({
               {student.firstName} {student.lastName}
             </h2>
           </div>
-          <Button variant="secondary" onClick={onClose}>
-            Close
-          </Button>
+          <div className="admin-row-actions"><Button variant="secondary" onClick={onEdit}>Edit details</Button><Button variant="secondary" onClick={onClose}>Close</Button></div>
         </header>
         <p>
           {student.studentId} · {student.user.email}
         </p>
+        <section>
+          <h3>Student details</h3>
+          <p><strong>Date of birth:</strong> {formatStudentDate(student.dateOfBirth)}</p>
+          <p><strong>Phone:</strong> {student.phone || "Not provided"}</p>
+          <p><strong>Department:</strong> {student.department?.name ?? "Not assigned"}</p>
+        </section>
         <section>
           <h3>Enrollment history</h3>
           {student.enrollments.length ? (

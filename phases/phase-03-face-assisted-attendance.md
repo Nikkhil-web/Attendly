@@ -19,28 +19,28 @@
   - [x] **3.3.2** Show attempt date and a human-readable failure message.
   - [x] **3.3.3** Add revoke and re-enroll buttons for an admin.
 
-- [ ] **3.4** Connect a selected student to capture; show a simple student/guardian demo acknowledgement, camera recovery, lighting/centering tips, and retry.
-  - **3.4.1** Start enrollment from the selected student's admin page.
-  - **3.4.2** Show a brief explanation and record the demo acknowledgement.
-  - **3.4.3** Request camera access, display recovery steps, and let the operator retry.
+- [x] **3.4** Connect a selected student to capture; show a simple student/guardian demo acknowledgement, camera recovery, lighting/centering tips, and retry.
+  - [x] **3.4.1** Start enrollment from the selected student's admin page.
+  - [x] **3.4.2** Show a brief explanation and record the demo acknowledgement.
+  - [x] **3.4.3** Request camera access, display recovery steps, and let the operator retry.
 
-- [ ] **3.5** Generate and store an ML face embedding during enrollment.
-  - **3.5.1** Use the same recognition model and preprocessing for enrollment and attendance.
-  - **3.5.2** Detect one face, align/crop it, resize and normalize the model input, then run inference.
-  - **3.5.3** Convert the model output into a normalized numeric embedding and associate it with the selected student.
-  - **3.5.4** Store the embedding through the existing development enrollment endpoint; never use landmarks alone as an identity template.
+- [x] **3.5** Generate and store an ML face embedding during enrollment.
+  - [x] **3.5.1** Use the same recognition model and preprocessing for enrollment and attendance.
+  - [x] **3.5.2** Detect one face, align/crop it, resize and normalize the model input, then run inference.
+  - [x] **3.5.3** Convert the model output into a normalized numeric embedding and associate it with the selected student.
+  - [x] **3.5.4** Store the embedding through the existing development enrollment endpoint; never use landmarks alone as an identity template.
 
 - [ ] **3.6** Match an attendance face against the enrolled student's embedding.
   - **3.6.1** Capture a fresh frame after the student scans the session QR and completes the prompt.
   - **3.6.2** Run the same alignment and model preprocessing used during enrollment.
   - **3.6.3** Compare the new embedding with that student's enrolled embedding using cosine similarity or the model's selected distance measure.
   - **3.6.4** Apply one demo threshold: match records attendance; non-match offers retry or teacher review.
-  - **3.6.5** Keep matching 1:1 with the student on the signed-in account; do not search the whole student list.
+  - **3.6.5** Keep matching 1:1 with the student on the signed-in account; do not search the whole student list. Re-check on the server that both the student account and enrollment status are `ACTIVE` at match time; otherwise reject verification.
 
-- [ ] **3.7** Keep local face checks, multi-angle prompts, and randomized movement prompt available as demonstrations, with a manual fallback.
-  - **3.7.1** Show face presence, centering, lighting, and landmark visibility guidance.
-  - **3.7.2** Ask for a short blink/smile or angle movement as a visible demo challenge.
-  - **3.7.3** If camera access or the challenge fails, offer retry and manual teacher review.
+- [x] **3.7** Keep local face checks, multi-angle prompts, and randomized movement prompt available as demonstrations, with a manual fallback.
+  - [x] **3.7.1** Show face presence, centering, lighting, and landmark visibility guidance.
+  - [x] **3.7.2** Ask for a short blink/smile or angle movement as a visible demo challenge.
+  - [x] **3.7.3** If camera access or the challenge fails, offer retry and manual teacher review.
 
 - [ ] **3.8** After QR scan, show the student challenge, countdown, progress, retry/timeout states, and camera-denial recovery.
   - **3.8.1** Show the challenge returned for the scanned session.

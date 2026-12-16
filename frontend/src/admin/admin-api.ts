@@ -82,6 +82,8 @@ export interface Student extends RecordBase {
   lastName: string;
   dateOfBirth: string | null;
   phone: string | null;
+  departmentId?: string | null;
+  department?: Department | null;
   enrollmentStatus: string;
   user: Account;
   enrollments: Array<{
@@ -96,7 +98,7 @@ export interface Student extends RecordBase {
   parentLinks: Array<{
     relationship: string;
     isPrimaryContact: boolean;
-    parent: { firstName: string; lastName: string; user: { email: string } };
+    parent: { id: string; firstName: string; lastName: string; user: { email: string } };
   }>;
 }
 export interface Parent extends RecordBase {
@@ -143,6 +145,7 @@ export interface ListParams {
   sortOrder?: "asc" | "desc";
   active?: boolean;
   accountStatus?: Account["status"];
+  status?: string;
   departmentId?: string;
   classId?: string;
   sectionId?: string;

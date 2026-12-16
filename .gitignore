@@ -11,3 +11,7 @@ coverage/
 .DS_Store
 Thumbs.db
 *.tsbuildinfo
+tools/face-embedding/.venv/
+tools/face-embedding/models/
+__pycache__/
+*.pyc

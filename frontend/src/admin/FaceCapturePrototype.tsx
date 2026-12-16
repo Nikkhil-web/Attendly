@@ -4,6 +4,8 @@ import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 import { AdminPageFrame, useAdminList } from "./AdminComponents";
 import type { Student } from "./admin-api";
 import { Button, Toast } from "../components/ui";
+import { apiRequest } from "../lib/api";
+import { createAlignedFacePng, encodeEmbedding, faceEmbeddingModel, generateFaceEmbedding } from "./face-embedding";
 import "./FaceCapturePrototype.css";
 
 const sdkVersion = "1.4.0";
@@ -71,15 +73,22 @@ function estimateQuality(video: HTMLVideoElement, landmarks: Array<{ x: number; 
 export function FaceCapturePrototype() {
   const [searchParams] = useSearchParams();
   const requestedStudentId = searchParams.get("studentId") ?? "";
-  const students = useAdminList<Student>("students", { page: 1, pageSize: 100, active: true });
+  const students = useAdminList<Student>("students", { page: 1, pageSize: 100, accountStatus: "ACTIVE", status: "ACTIVE" });
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const landmarkerRef = useRef<FaceLandmarker | null>(null);
   const frameRef = useRef<number | null>(null);
+  const latestLandmarksRef = useRef<Array<{ x: number; y: number; z: number }>>([]);
   const [step, setStep] = useState<Step>("consent");
   const [studentId, setStudentId] = useState("");
   const [consented, setConsented] = useState(false);
+  const [consentingName, setConsentingName] = useState("");
+  const [guardianParentId, setGuardianParentId] = useState("");
+  const [verifiedConsent, setVerifiedConsent] = useState(false);
+  const [enrollmentSaved, setEnrollmentSaved] = useState(false);
+  const [savedTemplateVersion, setSavedTemplateVersion] = useState<number | null>(null);
+  const [alignedCaptureCrop, setAlignedCaptureCrop] = useState<string | null>(null);
   const [acknowledgementRecorded, setAcknowledgementRecorded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [running, setRunning] = useState(false);
@@ -90,20 +99,41 @@ export function FaceCapturePrototype() {
   const [angleStartedAt, setAngleStartedAt] = useState<number | null>(null);
   const [livenessPrompt, setLivenessPrompt] = useState("");
   const [livenessPassed, setLivenessPassed] = useState(false);
+  const [challengeMode, setChallengeMode] = useState(false);
+  const [challengeFailed, setChallengeFailed] = useState(false);
   const [angleHeld, setAngleHeld] = useState(false);
   const livenessRef = useRef("");
+  const blendshapeScoresRef = useRef<Record<string, number>>({});
+  const promptSmileBaselineRef = useRef(0);
   const promptDeadlineRef = useRef(0);
   const promptPassedRef = useRef(false);
+  const challengeStartPendingRef = useRef(false);
   const [message, setMessage] = useState("Camera is off.");
   const [error, setError] = useState("");
 
   const selectedStudent = students.data?.data.find((student) => student.id === studentId);
+  const isMinor = selectedStudent?.dateOfBirth
+    ? (() => {
+        const birthDate = new Date(selectedStudent.dateOfBirth);
+        const today = new Date();
+        let age = today.getUTCFullYear() - birthDate.getUTCFullYear();
+        if (today.getUTCMonth() < birthDate.getUTCMonth() || (today.getUTCMonth() === birthDate.getUTCMonth() && today.getUTCDate() < birthDate.getUTCDate())) age--;
+        return age < 18;
+      })()
+    : null;
 
   useEffect(() => {
     if (requestedStudentId && students.data?.data.some((student) => student.id === requestedStudentId)) {
       setStudentId(requestedStudentId);
     }
   }, [requestedStudentId, students.data]);
+
+  useEffect(() => {
+    if (challengeStartPendingRef.current && step === "capture" && !running && !busy) {
+      challengeStartPendingRef.current = false;
+      void startCamera();
+    }
+  }, [step, running, busy]);
 
   function stopCamera() {
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
@@ -159,6 +189,7 @@ export function FaceCapturePrototype() {
           canvas.height = video.videoHeight;
           const result = landmarkerRef.current.detectForVideo(video, performance.now());
           const faces = result.faceLandmarks;
+          latestLandmarksRef.current = faces.length === 1 ? faces[0]! : [];
           context.clearRect(0, 0, canvas.width, canvas.height);
           context.fillStyle = "#a9f2c5";
           for (const face of faces) {
@@ -175,9 +206,13 @@ export function FaceCapturePrototype() {
           const failed = Object.entries(checks).filter(([key, value]) => key !== "face" && value === "fail").map(([key]) => key);
           const blendshapes = result.faceBlendshapes[0]?.categories ?? [];
           const getScore = (name: string) => blendshapes.find((item) => item.categoryName === name)?.score ?? 0;
+          blendshapeScoresRef.current = Object.fromEntries(blendshapes.map((item) => [item.categoryName, item.score]));
           if (oneFace && livenessRef.current && performance.now() < promptDeadlineRef.current) {
-            const score = livenessRef.current === "blink" ? Math.max(getScore("eyeBlinkLeft"), getScore("eyeBlinkRight")) : getScore("jawOpen");
-            if (score >= (livenessRef.current === "blink" ? 0.55 : 0.5) && !promptPassedRef.current) {
+            const smileScore = (getScore("mouthSmileLeft") + getScore("mouthSmileRight")) / 2;
+            const detected = livenessRef.current === "blink"
+              ? Math.max(getScore("eyeBlinkLeft"), getScore("eyeBlinkRight")) >= 0.55
+              : smileScore >= 0.25 && smileScore - promptSmileBaselineRef.current >= 0.1;
+            if (detected && !promptPassedRef.current) {
               promptPassedRef.current = true;
               setLivenessPassed(true);
             }
@@ -232,16 +267,96 @@ export function FaceCapturePrototype() {
     setLivenessPassed(false);
   }
 
+  async function createAndStoreTemplate() {
+    if (!selectedStudent || !alignedCaptureCrop) {
+      setError("Return to camera guidance, start the camera, and pass the face checks before creating an embedding.");
+      return;
+    }
+    if (isMinor === null) {
+      setError("The student's date of birth is unavailable. Enrollment is blocked until age and consent requirements can be verified.");
+      return;
+    }
+    if (!consentingName.trim() || !verifiedConsent || (isMinor && !guardianParentId)) {
+      setError("Record the consenting person's name, verify the school's approved consent, and select the linked guardian when required.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const embedding = await generateFaceEmbedding(alignedCaptureCrop);
+      const result = await apiRequest<{ status: string; templateVersion: number }>(`/students/${encodeURIComponent(selectedStudent.id)}/face-enrollment`, {
+        method: "POST",
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({
+          consent: {
+            version: consentVersion,
+            consentingName: consentingName.trim(),
+            relationship: isMinor ? "GUARDIAN" : "SELF",
+            ...(isMinor ? { guardianParentId } : {}),
+          },
+          template: { formatVersion: 1, payloadBase64: encodeEmbedding(embedding) },
+        }),
+      });
+      setEnrollmentSaved(true);
+      setSavedTemplateVersion(result.templateVersion);
+      setAlignedCaptureCrop(null);
+      stopCamera();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The embedding could not be stored. Check local model and enrollment setup, then retry.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function beginRandomPrompt() {
     const prompt = Math.random() < 0.5 ? "blink" : "smile";
     livenessRef.current = prompt;
+    promptSmileBaselineRef.current = ((blendshapeScoresRef.current.mouthSmileLeft ?? 0) + (blendshapeScoresRef.current.mouthSmileRight ?? 0)) / 2;
     promptPassedRef.current = false;
     setLivenessPassed(false);
     promptDeadlineRef.current = performance.now() + 10000;
     setLivenessPrompt(prompt === "blink" ? "Blink once when ready" : "Smile briefly when ready");
     window.setTimeout(() => {
-      if (!promptPassedRef.current) setLivenessPrompt("Movement was not detected in time. You can retry the randomized prompt.");
+      if (!promptPassedRef.current) {
+        setLivenessPrompt("Movement was not detected in time. You can retry the randomized prompt.");
+        setChallengeFailed(true);
+      }
     }, 10000);
+  }
+
+  function startGuidanceChallenge() {
+    setChallengeMode(true);
+    setChallengeFailed(false);
+    setLivenessPrompt("");
+    setLivenessPassed(false);
+    setAlignedCaptureCrop(null);
+    livenessRef.current = "";
+    setError("");
+    setStep("capture");
+    if (running) beginRandomPrompt();
+    else challengeStartPendingRef.current = true;
+  }
+
+  function requestManualReview() {
+    stopCamera();
+    setChallengeFailed(false);
+    setLivenessPrompt("Manual teacher review selected. Follow your school's attendance process.");
+  }
+
+  function enterReview() {
+    const video = videoRef.current;
+    if (!video || !running || latestLandmarksRef.current.length < 478 || !singleFace || Object.values(quality).some((state) => state !== "pass")) {
+      setError("Keep the camera running with one centered face and passing guidance checks, then continue to review.");
+      return;
+    }
+    try {
+      setAlignedCaptureCrop(createAlignedFacePng(video, latestLandmarksRef.current));
+      setError("");
+      stopCamera();
+      setStep("review");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The face crop could not be prepared. Retry camera guidance.");
+    }
   }
 
   function acceptAngle() {
@@ -249,12 +364,18 @@ export function FaceCapturePrototype() {
     setAngleStartedAt(null);
     setAngleHeld(false);
     if (angleIndex < captureAngles.length - 1) setAngleIndex((current) => current + 1);
-    else setStep("review");
+    else enterReview();
   }
 
   function setConsentForRetry() {
     stopCamera();
     setConsented(false);
+    setConsentingName("");
+    setGuardianParentId("");
+    setVerifiedConsent(false);
+    setEnrollmentSaved(false);
+    setSavedTemplateVersion(null);
+    setAlignedCaptureCrop(null);
     setStudentId("");
     setAngleIndex(0);
     setCompletedAngles([]);
@@ -269,7 +390,7 @@ export function FaceCapturePrototype() {
     >
       <div className="face-prototype-notice" role="note">
         <strong>Enrollment is in evaluation</strong>
-        <p>Camera video and landmarks stay in this browser session. This flow does not save images, create or submit an identity template, or compare faces. A randomized movement prompt is experimental and does not establish liveness. Use the approved alternative attendance process if consent is absent or capture cannot proceed.</p>
+        <p>Camera video and landmarks stay in this browser. An aligned crop is processed by the local OpenVINO sidecar, then discarded. Only a normalized embedding can be submitted to the development enrollment API. No attendance matching occurs, and the randomized movement prompt does not establish liveness. Use manual attendance if consent is absent or capture cannot proceed.</p>
       </div>
       <ol className="face-enrollment-steps" aria-label="Enrollment steps">
         <li aria-current={step === "consent" ? "step" : undefined}>Consent</li>
@@ -281,17 +402,34 @@ export function FaceCapturePrototype() {
         <section className="face-prototype-card" aria-labelledby="face-consent-heading">
           <h2 id="face-consent-heading">Demo acknowledgement before camera guidance</h2>
           {selectedStudent && <p className="face-enrollment-copy"><strong>Selected student:</strong> {selectedStudent.firstName} {selectedStudent.lastName} · {selectedStudent.studentId}</p>}
-          <p className="face-enrollment-copy">This demonstration only checks camera framing and movement. It does not enroll the student, identify them, or create an attendance record. Camera frames and landmarks stay in this browser session. Continuing records a demo acknowledgement in this browser only; it is not legal consent or an institutional consent record.</p>
+          <p className="face-enrollment-copy">This demo runs Intel's recognition model on this computer. An aligned face crop is sent only to the local OpenVINO sidecar at {faceEmbeddingModel.sidecarUrl} for inference; camera video is never sent to the Attendly API. If you finish enrollment, only the normalized embedding goes to the development API and is encrypted before storage. Do not proceed without the school's approved consent and verified authority.</p>
           <p className="face-enrollment-copy">A face template may be used to help verify attendance. During guided capture, the camera checks face position; the image is processed for this purpose and is not kept. A completed enrollment would store an encrypted template for attendance verification only. Consent can be withdrawn through the school office; withdrawal disables verification and starts deletion. An approved alternative attendance process is available.</p>
           <p className="face-enrollment-copy">For students who require guardian consent, a verified authorized guardian must give permission before capture. Do not continue if age or guardian authority has not been verified.</p>
-          <p className="face-enrollment-draft">Acknowledgement version {consentVersion}. This demo record is stored locally in this browser and is not sent to the server.</p>
+          <p className="face-enrollment-draft">The camera-step acknowledgement is local demo data only. It does not replace the approved consent notice or the separate consent verification below.</p>
+          {selectedStudent && <>
+            {isMinor === null ? <Toast variant="error">Date of birth is unavailable; consent eligibility cannot be checked.</Toast> : <>
+              <label className="face-enrollment-field" htmlFor="consenting-name">{isMinor ? "Verified guardian's full name" : "Student's full name"}</label>
+              <input id="consenting-name" className="ui-input" value={consentingName} onChange={(event) => setConsentingName(event.target.value)} autoComplete="name" />
+              {isMinor && <>
+                <label className="face-enrollment-field" htmlFor="consenting-guardian">Linked verified guardian</label>
+                <select id="consenting-guardian" className="ui-input" value={guardianParentId} onChange={(event) => setGuardianParentId(event.target.value)}>
+                  <option value="">Select guardian</option>
+                  {selectedStudent.parentLinks.map((link) => <option key={link.parent.id} value={link.parent.id}>{link.parent.firstName} {link.parent.lastName} · {link.relationship}</option>)}
+                </select>
+              </>}
+              <label className="admin-checkbox face-prototype-consent">
+                <input type="checkbox" checked={verifiedConsent} onChange={(event) => setVerifiedConsent(event.target.checked)} />
+                <span>I verified the school's approved consent notice was presented and permission for face template storage was freely given by the student or verified linked guardian. I confirmed this person's identity and authority in person.</span>
+              </label>
+            </>}
+          </>}
           <label className="face-enrollment-field" htmlFor="face-student">Student</label>
-          <select id="face-student" className="ui-input" value={studentId} onChange={(event) => setStudentId(event.target.value)} disabled={students.isPending || students.isError}>
+          <select id="face-student" className="ui-input" value={studentId} onChange={(event) => { setStudentId(event.target.value); setConsentingName(""); setGuardianParentId(""); setVerifiedConsent(false); setEnrollmentSaved(false); setSavedTemplateVersion(null); setError(""); }} disabled={students.isPending || students.isError}>
             <option value="">Select a student</option>
             {(students.data?.data ?? []).map((student) => <option key={student.id} value={student.id}>{student.firstName} {student.lastName} · {student.studentId}</option>)}
           </select>
           {students.isError && <Toast variant="error">Student list could not be loaded. Refresh and try again.</Toast>}
-          {!students.isPending && !students.isError && students.data?.data.length === 0 && <p className="admin-form-note">No active students are available for this enrollment flow.</p>}
+          {!students.isPending && !students.isError && students.data?.data.length === 0 && <p className="admin-form-note">No eligible students are available. Face enrollment requires an active student account and active student enrollment status.</p>}
           <label className="admin-checkbox face-prototype-consent">
             <input type="checkbox" checked={consented} onChange={(event) => setConsented(event.target.checked)} />
             <span>I confirm the student or verified authorized guardian has heard this explanation and acknowledges this temporary camera guidance demonstration may proceed. This checkbox does not record legal consent.</span>
@@ -304,6 +442,14 @@ export function FaceCapturePrototype() {
       {step === "capture" && (
         <>
           <section className="face-prototype-card" aria-label="Camera preview">
+            <h2>Local camera challenge demonstration</h2>
+            <p className="face-enrollment-copy">This local challenge demonstrates face presence, centering, lighting, landmark visibility, and a randomized blink or smile prompt. It does not identify the student, prove liveness, or record attendance.</p>
+            <div className="admin-form-actions">
+              <Button variant="secondary" disabled={busy} onClick={startGuidanceChallenge}>{challengeMode ? "Retry randomized challenge" : "Start randomized challenge"}</Button>
+              <Button disabled={!running || !singleFace || Object.values(quality).some((state) => state !== "pass") || !livenessPassed} onClick={enterReview}>Continue to review</Button>
+              {(challengeFailed || Boolean(error)) && <Button variant="secondary" onClick={requestManualReview}>Use manual teacher review</Button>}
+            </div>
+            <p className="admin-form-note">When the face checks look good and the blink or smile prompt is detected, select <strong>Continue to review</strong> above. You can also complete the optional angle guidance below.</p>
             <p className="face-enrollment-copy"><strong>Student:</strong> {selectedStudent?.firstName} {selectedStudent?.lastName} · {selectedStudent?.studentId}</p>
             <p className="face-enrollment-copy"><strong>Capture {angleIndex + 1} of {captureAngles.length}:</strong> {captureAngles[angleIndex]}. {completedAngles.length > 0 && `Completed: ${completedAngles.join(", ")}.`}</p>
             <ul className="face-guidance-list"><li>Face the camera and stay within the center guide.</li><li>Use even lighting from the front; avoid darkness and strong backlight.</li><li>Keep facial landmarks visible; remove items that cover them only if comfortable.</li><li>Hold still. If glasses, head coverings, disability, or another condition prevents a check, use the manual alternative without penalty.</li></ul>
@@ -318,7 +464,7 @@ export function FaceCapturePrototype() {
             <ul className="face-quality-list" aria-label="Provisional capture guidance">
               {([ ["face", "Face size"], ["centered", "Centering"], ["pose", "Pose"], ["lighting", "Lighting"], ["blur", "Image clarity"], ["landmarks", "Key landmarks in frame"] ] as const).map(([key, label]) => <li key={key}><span>{label}</span><strong className={`quality-${quality[key]}`}>{quality[key] === "pass" ? "Looks good" : quality[key] === "fail" ? "Adjust" : "Waiting"}</strong></li>)}
             </ul>
-            <p className="face-enrollment-draft">The landmark check only confirms estimated eye, nose, and mouth points are inside the camera frame. It does not detect physical occlusion or identify the student.</p>
+          <p className="face-enrollment-draft">Landmarks are used only to align a 128 × 128 crop. Face identity comes from Intel face-reidentification-retail-0095 running in the local sidecar, not from landmarks.</p>
             <p className="face-enrollment-draft">These are provisional device-side guidance heuristics, not approved enrollment quality thresholds. Values are not recorded or transmitted.</p>
             <div className="face-liveness-prompt" aria-live="polite">
               <strong>Random movement check</strong>
@@ -340,10 +486,14 @@ export function FaceCapturePrototype() {
       {step === "review" && (
         <section className="face-prototype-card" aria-labelledby="face-review-heading">
           <h2 id="face-review-heading">Review capture guidance</h2>
-          <p className="face-enrollment-copy">Guidance completed for: {completedAngles.join(", ")}. Camera frames were used only in this session; no image or template was retained. Review the student's appearance with them and ask for another attempt if the positioning needs correction.</p>
-          <Toast variant="info">Demo acknowledgement {acknowledgementRecorded ? "was recorded in this browser" : "is not a legal consent record"}. No identity template was generated or submitted. Local randomized movement prompts and image-quality heuristics are experimental only. Enrollment remains disabled pending approved model evaluation, thresholds, privacy review, and secure backend.</Toast>
+          <p className="face-enrollment-copy">Guidance completed for: {completedAngles.join(", ")}. The selected model is {faceEmbeddingModel.algorithmId} {faceEmbeddingModel.modelVersion}: five-point alignment, 128 × 128 BGR NCHW input, and L2 normalization of its 256-value output.</p>
+          {enrollmentSaved ? <Toast variant="success">A development face template was generated locally and stored encrypted for {selectedStudent?.firstName} {selectedStudent?.lastName} as version {savedTemplateVersion}. This is a demo enrollment, not an attendance match.</Toast> : <>
+            <Toast variant="info">Demo acknowledgement {acknowledgementRecorded ? "is recorded in this browser" : "is not recorded yet"}. No image is retained. The aligned crop is processed by the loopback-only sidecar; only the embedding goes to the existing development enrollment endpoint. Matching remains disabled.</Toast>
+            {error && <Toast variant="error">{error}</Toast>}
+            <div className="admin-form-actions"><Button disabled={busy || !alignedCaptureCrop || !verifiedConsent || isMinor === null} onClick={() => void createAndStoreTemplate()}>{busy ? "Generating and storing…" : "Generate and store encrypted template"}</Button></div>
+          </>}
           <p className="face-enrollment-copy">No duplicate-face comparison is performed. Use the approved manual attendance process when capture is unsuitable or the student prefers not to participate.</p>
-          <div className="admin-form-actions"><Button variant="secondary" onClick={() => { setAngleIndex(0); setCompletedAngles([]); setLivenessPrompt(""); setStep("capture"); }}>Retry camera guidance</Button><Button variant="secondary" onClick={() => { setError(""); setConsentForRetry(); }}>Start over</Button></div>
+          <div className="admin-form-actions">{!enrollmentSaved && <Button variant="secondary" onClick={() => { setAngleIndex(0); setCompletedAngles([]); setLivenessPrompt(""); setAlignedCaptureCrop(null); setError(""); setStep("capture"); }}>Retry camera guidance</Button>}<Button variant="secondary" onClick={() => { setError(""); setConsentForRetry(); }}>Start over</Button></div>
         </section>
       )}
     </AdminPageFrame>
