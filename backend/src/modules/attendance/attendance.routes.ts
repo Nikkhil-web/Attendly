@@ -40,6 +40,16 @@ function responseSession(row: Awaited<ReturnType<typeof ownedSession>>) {
   for (const check of row.checks) counts[check.status.toLowerCase() as keyof typeof counts]++;
   return { ...row, counts };
 }
+function publicAttendance(row: {
+  sessionId: string; studentId: string; status: string; scannedAt: Date | null; checkedAt: Date | null; verificationMethod: string | null;
+  session: { classroom: { name: string }; section: { name: string }; classSubject: { subject: { name: string } } };
+}) {
+  return {
+    sessionId: row.sessionId, studentId: row.studentId, status: row.status, method: row.verificationMethod,
+    scannedAt: row.scannedAt, checkedAt: row.checkedAt,
+    className: row.session.classroom.name, sectionName: row.session.section.name, subjectName: row.session.classSubject.subject.name,
+  };
+}
 
 attendanceRouter.get('/teacher/assignments', authenticate, authorize('TEACHER'), handle(async (req, res) => {
   const id = await teacherId(req.auth!.id);
@@ -171,9 +181,9 @@ attendanceRouter.post('/sessions/verify-face', authenticate, authorize('STUDENT'
   if (!student || student.enrollmentStatus !== 'ACTIVE' || student.user.status !== 'ACTIVE') fail('Your active student account could not be verified.', 403, 'STUDENT_INACTIVE');
   const submittedTicket = await prisma.verificationTicket.findFirst({ where: { tokenHash: hash(input.ticket), studentId: student.id }, select: { sessionId: true, studentId: true } });
   if (submittedTicket) {
-    const recorded = await prisma.attendanceCheck.findUnique({ where: { sessionId_studentId: { sessionId: submittedTicket.sessionId, studentId: submittedTicket.studentId } }, select: { status: true, scannedAt: true, checkedAt: true, verificationMethod: true } });
+    const recorded = await prisma.attendanceCheck.findUnique({ where: { sessionId_studentId: { sessionId: submittedTicket.sessionId, studentId: submittedTicket.studentId } }, include: { session: { select: { classroom: { select: { name: true } }, section: { select: { name: true } }, classSubject: { select: { subject: { select: { name: true } } } } } } } });
     if (recorded && (recorded.status === 'PRESENT' || recorded.status === 'LATE')) {
-      return res.json({ success: true, data: { matched: true, replayed: true, attendance: { sessionId: submittedTicket.sessionId, studentId: submittedTicket.studentId, status: recorded.status, method: recorded.verificationMethod, scannedAt: recorded.scannedAt, checkedAt: recorded.checkedAt } } });
+      return res.json({ success: true, data: { matched: true, replayed: true, attendance: publicAttendance(recorded) } });
     }
   }
   const pending = await prisma.verificationTicket.findFirst({ where: { tokenHash: hash(input.ticket), studentId: student.id, usedAt: null, expiresAt: { gt: now }, session: { status: 'ACTIVE', startsAt: { lte: now }, endsAt: { gte: now } } }, include: { session: { select: { id: true } } } });
@@ -202,22 +212,22 @@ export async function completeVerifiedAttendance(ticket: string) {
     return await prisma.$transaction(async (tx) => {
       const ticketRow = await tx.verificationTicket.findUnique({ where: { tokenHash: hash(ticket) }, include: { session: { select: { startsAt: true, status: true } } } });
       if (!ticketRow) fail('Verification ticket is invalid or expired', 410, 'TICKET_INVALID');
-      const check = await tx.attendanceCheck.findUnique({ where: { sessionId_studentId: { sessionId: ticketRow.sessionId, studentId: ticketRow.studentId } }, select: { id: true, status: true, scannedAt: true, checkedAt: true, verificationMethod: true } });
-      if (check && (check.status === 'PRESENT' || check.status === 'LATE')) return { sessionId: ticketRow.sessionId, studentId: ticketRow.studentId, status: check.status, method: check.verificationMethod, scannedAt: check.scannedAt, checkedAt: check.checkedAt };
+      const check = await tx.attendanceCheck.findUnique({ where: { sessionId_studentId: { sessionId: ticketRow.sessionId, studentId: ticketRow.studentId } }, include: { session: { select: { classroom: { select: { name: true } }, section: { select: { name: true } }, classSubject: { select: { subject: { select: { name: true } } } } } } } });
+      if (check && (check.status === 'PRESENT' || check.status === 'LATE')) return publicAttendance(check);
       if (ticketRow.usedAt || ticketRow.expiresAt <= now || !['ACTIVE', 'PAUSED'].includes(ticketRow.session.status)) fail('Verification ticket is invalid or expired', 410, 'TICKET_INVALID');
       if (!check || !check.scannedAt || check.status !== 'PENDING') fail('Attendance check is no longer pending', 409, 'CHECK_NOT_PENDING');
       const config = await tx.attendanceSettings.findUnique({ where: { id: 'default' }, select: { lateCutoffMinutes: true } });
       const cutoffAt = new Date(ticketRow.session.startsAt.getTime() + (config?.lateCutoffMinutes ?? 10) * 60_000);
       const status = check.scannedAt <= cutoffAt ? 'PRESENT' : 'LATE';
       await tx.verificationTicket.update({ where: { id: ticketRow.id }, data: { usedAt: now } });
-      const saved = await tx.attendanceCheck.update({ where: { id: check.id }, data: { status, verificationMethod: 'FACE_MATCH', checkedAt: now }, select: { status: true, verificationMethod: true, scannedAt: true, checkedAt: true } });
-      return { sessionId: ticketRow.sessionId, studentId: ticketRow.studentId, status: saved.status, method: saved.verificationMethod, scannedAt: saved.scannedAt, checkedAt: saved.checkedAt };
+      const saved = await tx.attendanceCheck.update({ where: { id: check.id }, data: { status, verificationMethod: 'FACE_MATCH', checkedAt: now }, include: { session: { select: { classroom: { select: { name: true } }, section: { select: { name: true } }, classSubject: { select: { subject: { select: { name: true } } } } } } } });
+      return publicAttendance(saved);
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
       const ticketRow = await prisma.verificationTicket.findUnique({ where: { tokenHash: hash(ticket) }, select: { sessionId: true, studentId: true } });
-      const check = ticketRow ? await prisma.attendanceCheck.findUnique({ where: { sessionId_studentId: { sessionId: ticketRow.sessionId, studentId: ticketRow.studentId } }, select: { status: true, verificationMethod: true, scannedAt: true, checkedAt: true } }) : null;
-      if (ticketRow && check && (check.status === 'PRESENT' || check.status === 'LATE')) return { sessionId: ticketRow.sessionId, studentId: ticketRow.studentId, status: check.status, method: check.verificationMethod, scannedAt: check.scannedAt, checkedAt: check.checkedAt };
+      const check = ticketRow ? await prisma.attendanceCheck.findUnique({ where: { sessionId_studentId: { sessionId: ticketRow.sessionId, studentId: ticketRow.studentId } }, include: { session: { select: { classroom: { select: { name: true } }, section: { select: { name: true } }, classSubject: { select: { subject: { select: { name: true } } } } } } } }) : null;
+      if (ticketRow && check && (check.status === 'PRESENT' || check.status === 'LATE')) return publicAttendance(check);
       fail('Attendance check was updated concurrently. Retry verification.', 409, 'CHECK_CONFLICT');
     }
     throw error;

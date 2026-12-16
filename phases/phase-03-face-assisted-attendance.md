@@ -56,9 +56,9 @@
   - **3.10.1** Compare a new enrollment embedding against existing demo embeddings.
   - **3.10.2** Show a possible-duplicate warning for operator review; do not silently merge student identities.
 
-- [ ] **3.11** Show confirmation with class, subject, time, and present/late status.
-  - **3.11.1** Show an attendance confirmation after a successful match.
-  - **3.11.2** Show the matching failure reason and next action without exposing another student's information.
+- [x] **3.11** Show confirmation with class, subject, time, and present/late status.
+  - [x] **3.11.1** Show an attendance confirmation after a successful match.
+  - [x] **3.11.2** Show the matching failure reason and next action without exposing another student's information.
   
 - [ ] **3.12** Provide a manual teacher-review path after repeated camera/match failures.
   - **3.12.1** Add the failed attempt to the teacher's pending list.
